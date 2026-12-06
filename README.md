@@ -86,8 +86,10 @@ bundled CLI) drives the phone directly — no middleware, no screen scraping.
 - Endpoint: `POST http://<device-ip>:8977/mcp`
 - Auth: every request needs the header `X-Shell-Token: <controlToken>`.
   The token is generated per install and stored in the app-private
-  `files/profile.json` (`controlToken` field); read it with
-  `adb shell run-as <package> cat files/profile.json`.
+  `files/profile.json` (`controlToken` field). It is shown in the app
+  under Settings → About, with a copy button, so no adb is needed to
+  read it; `adb shell run-as <package> cat files/profile.json` also
+  works.
 - Tools:
 
   | Tool | What it does |
