@@ -59,35 +59,58 @@ public class AppCatalog {
         }
     }
 
-    // 표시 이름 매핑의 예시. 자기 미니앱의 appName과 표시 이름을 여기에 더한다.
-    // 매핑이 없으면 appName이 그대로 표시 이름이 된다.
-    private static final String[][] DEFS = {
-            {"sample-app", "Sample App"},
-    };
+    // 표시 이름은 소스에 박지 않는다. 번들 config에는 appName만 있어
+    // 기본 표시 이름은 appName 그대로다. 기기 로컬 files/display-names.json
+    // ({"appName": "표시 이름"})이 있으면 그것이 우선한다 — 이 파일은
+    // 앱 저장소에만 있고 소스·공개 저장소에는 들어가지 않는다.
+    private static final java.util.Map<String, String> NAME_OVERRIDES =
+            new java.util.HashMap<>();
 
-    /** appName → 표시 이름. 카탈로그에 없으면 appName 그대로. */
-    public static String displayNameOf(String appName) {
-        for (String[] def : DEFS) {
-            if (def[0].equals(appName)) return def[1];
+    private static void loadNameOverrides(Context ctx) {
+        NAME_OVERRIDES.clear();
+        File f = new File(ctx.getFilesDir(), "display-names.json");
+        if (!f.exists()) {
+            File ext = ctx.getExternalFilesDir(null);
+            if (ext != null) f = new File(ext, "display-names.json");
         }
-        return appName;
+        if (!f.exists()) return;
+        try {
+            JSONObject o = new JSONObject(new String(BundleLoader.readAll(f), "UTF-8"));
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String v = o.optString(k, "");
+                if (!v.isEmpty()) NAME_OVERRIDES.put(k, v);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
+    /** appName → 표시 이름. 로컬 오버라이드가 없으면 appName 그대로. */
+    public static String displayNameOf(String appName) {
+        String v = NAME_OVERRIDES.get(appName);
+        return v != null ? v : appName;
+    }
+
+    /**
+     * 타일은 발견된 번들에서만 생긴다. 번들이 없으면 타일도 없다 —
+     * 특정 앱 목록을 기본값으로 심지 않는다.
+     */
     public static List<Entry> scan(Context ctx) {
-        List<Entry> out = new ArrayList<>();
-        for (String[] def : DEFS) {
-            Entry e = new Entry(def[0], def[1]);
-            fillFromInternal(ctx, e);
-            fillFromExternal(ctx, e);
-            computeColors(e);
-            out.add(e);
-        }
+        loadNameOverrides(ctx);
+        java.util.Map<String, Entry> byApp = new java.util.LinkedHashMap<>();
+        collectFromInternal(ctx, byApp);
+        collectFromExternal(ctx, byApp);
+        List<Entry> out = new ArrayList<>(byApp.values());
+        for (Entry e : out) computeColors(e);
+        out.sort((a, b) -> a.displayName.compareTo(b.displayName));
         return out;
     }
 
     // ------------------------------------------------------------ 발견
 
-    private static void fillFromInternal(Context ctx, Entry e) {
+    private static void collectFromInternal(Context ctx,
+            java.util.Map<String, Entry> byApp) {
         File bundles = new File(ctx.getFilesDir(), "bundles");
         File[] kids = bundles.listFiles();
         if (kids == null) return;
@@ -97,7 +120,13 @@ public class AppCatalog {
             if (!bj.exists()) continue;
             try {
                 JSONObject o = new JSONObject(new String(BundleLoader.readAll(bj), "UTF-8"));
-                if (!e.appName.equals(appNameOf(o))) continue;
+                String appName = appNameOf(o);
+                if (appName.isEmpty()) continue;
+                Entry e = byApp.get(appName);
+                if (e == null) {
+                    e = new Entry(appName, displayNameOf(appName));
+                    byApp.put(appName, e);
+                }
                 long mt = kid.lastModified();
                 if (e.dirFile != null && e.dirFile.lastModified() >= mt) continue;
                 e.dirFile = kid;
@@ -113,7 +142,8 @@ public class AppCatalog {
         }
     }
 
-    private static void fillFromExternal(Context ctx, Entry e) {
+    private static void collectFromExternal(Context ctx,
+            java.util.Map<String, Entry> byApp) {
         // 공용 /sdcard/miniapp-shell (Android 10 이하·권한 있을 때)과
         // 앱 전용 외부 files/bundles (전 버전 무권한 — Android 11+ 스코프드
         // 스토리지에서는 공용 경로가 안 읽혀 이쪽이 본 경로다)를 함께 본다.
@@ -134,15 +164,24 @@ public class AppCatalog {
                 if (bj == null) continue;
                 String text = new String(readAll(zf.getInputStream(bj)), "UTF-8");
                 JSONObject o = new JSONObject(text);
-                if (!e.appName.equals(appNameOf(o))) continue;
-                if (e.dirFile != null && e.dirFile.lastModified() >= f.lastModified()) return;
+                String appName = appNameOf(o);
+                if (appName.isEmpty()) continue;
+                Entry e = byApp.get(appName);
+                // 더 최근 .ait가 이미 이겼으면 유지한다.
+                if (e != null && e.aitFile != null) continue;
+                // 내부 번들이 더 최근이면 그쪽이 이긴다.
+                if (e != null && e.dirFile != null
+                        && e.dirFile.lastModified() >= f.lastModified()) continue;
+                if (e == null) {
+                    e = new Entry(appName, displayNameOf(appName));
+                    byApp.put(appName, e);
+                }
                 e.aitFile = f;
                 e.dirFile = null;
                 applyMeta(e, o);
                 ZipEntry iconEntry = findIconEntry(zf);
                 // 이긴 번들의 아이콘으로 교체한다. 없으면 null.
                 e.icon = iconEntry != null ? decodeStream(zf.getInputStream(iconEntry)) : null;
-                return;
             } catch (Exception ignored) {
             }
         }

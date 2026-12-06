@@ -17,6 +17,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -1114,10 +1115,22 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private void showUrlDialog() {
         EditText input = new EditText(this);
         input.setHint("http://192.168.0.10:8000/ 같은 번들 URL");
-        new AlertDialog.Builder(this)
-                .setTitle("URL로 번들 열기")
-                .setView(input)
-                .setPositiveButton("열기", (d, w) -> {
+        input.setTextSize(15);
+        input.setTextColor(INK);
+        input.setHintTextColor(GRAY);
+        input.setSingleLine(true);
+        GradientDrawable ib = new GradientDrawable();
+        ib.setColor(BG);
+        ib.setCornerRadius(dp(10));
+        input.setBackground(ib);
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.setMargins(dp(24), 0, dp(24), 0);
+        input.setLayoutParams(ilp);
+        styledDialog("URL로 번들 열기", input,
+                new DialogBtn("취소", GRAY, true, null),
+                new DialogBtn("열기", BLUE, true, v -> {
                     String url = input.getText().toString().trim();
                     if (url.isEmpty()) return;
                     telemetry.record("url_load", true);
@@ -1133,9 +1146,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     webView.loadUrl(url);
                     showScreen(SCREEN_RUN);
                     updateInfo();
-                })
-                .setNegativeButton("취소", null)
-                .show();
+                }));
     }
 
     /** 인텐트로 무언가를 로드했으면 true. */
@@ -1255,6 +1266,89 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         return t;
     }
 
+    // ------------------------------------------------- 다이얼로그 (앱 디자인 토큰)
+
+    private static class DialogBtn {
+        final String label;
+        final int color;
+        final boolean dismiss;
+        final View.OnClickListener onClick;
+
+        DialogBtn(String label, int color, boolean dismiss, View.OnClickListener onClick) {
+            this.label = label;
+            this.color = color;
+            this.dismiss = dismiss;
+            this.onClick = onClick;
+        }
+    }
+
+    private TextView dialogMessage(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(15);
+        t.setTextColor(INK);
+        t.setLineSpacing(0, 1.35f);
+        t.setPadding(dp(24), 0, dp(24), 0);
+        return t;
+    }
+
+    /**
+     * 기본 AlertDialog 스타일을 쓰지 않고 앱 토큰으로 그리는 다이얼로그:
+     * 흰 카드(모서리 20dp, 그림자 없음), 제목 20sp 굵게, 버튼은 헤어라인
+     * 아래 텍스트 버튼(눌림 딤은 textBtn이 건다). 창 배경을 투명하게 해
+     * 카드 모서리가 그대로 보이게 한다.
+     */
+    private AlertDialog styledDialog(String title, View body, DialogBtn... buttons) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bgd = new GradientDrawable();
+        bgd.setColor(Color.WHITE);
+        bgd.setCornerRadius(dp(20));
+        card.setBackground(bgd);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextSize(20);
+        titleView.setTextColor(INK);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setPadding(dp(24), dp(22), dp(24), 0);
+        card.addView(titleView);
+
+        LinearLayout bodyWrap = new LinearLayout(this);
+        bodyWrap.setOrientation(LinearLayout.VERTICAL);
+        bodyWrap.setPadding(0, dp(12), 0, dp(20));
+        if (body != null) bodyWrap.addView(body);
+        card.addView(bodyWrap);
+
+        final AlertDialog[] self = new AlertDialog[1];
+        if (buttons.length > 0) {
+            card.addView(hairline(CARD_HAIR));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(6), dp(12), dp(6));
+            for (DialogBtn b : buttons) {
+                TextView btn = textBtn(b.label, 16, b.color, v -> {
+                    if (b.onClick != null) b.onClick.onClick(v);
+                    if (b.dismiss && self[0] != null) self[0].dismiss();
+                });
+                btn.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.addView(btn);
+            }
+            card.addView(row);
+        }
+
+        AlertDialog d = new AlertDialog.Builder(this).setView(card).create();
+        self[0] = d;
+        d.setOnShowListener(x -> {
+            if (d.getWindow() != null) {
+                d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            }
+        });
+        d.show();
+        return d;
+    }
+
     private AlertDialog showRowsDialog(String title, TextView... rows) {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -1263,11 +1357,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             if (i > 0) layout.addView(hairline(CARD_HAIR));
             layout.addView(rows[i]);
         }
-        return new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setView(layout)
-                .setNegativeButton("닫기", null)
-                .show();
+        return styledDialog(title, layout, new DialogBtn("닫기", GRAY, true, null));
     }
 
     /** 설정 1뎁스. 지표 토글은 여기에 두지 않고 고급 안쪽에 둔다. */
@@ -1290,13 +1380,21 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
-        new AlertDialog.Builder(this)
-                .setTitle("앱 정보")
-                .setMessage("미니앱 테스트 셸 " + version
+        styledDialog("앱 정보",
+                dialogMessage("미니앱 테스트 셸 " + version
                         + "\n셸 서버 · " + origin()
-                        + "\n제어 서버 · 포트 " + ControlServer.PORT)
-                .setPositiveButton("닫기", null)
-                .show();
+                        + "\n제어 서버 · 포트 " + ControlServer.PORT
+                        + "\n제어 토큰 · " + profile.controlToken),
+                new DialogBtn("토큰 복사", BLUE, false, v -> {
+                    ClipboardManager cm =
+                            (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("control-token",
+                                profile.controlToken));
+                        toast("제어 토큰을 클립보드에 복사했어요");
+                    }
+                }),
+                new DialogBtn("닫기", BLUE, true, null));
     }
 
     /** 설정 2뎁스. */
@@ -1357,16 +1455,13 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     + "\n만료: " + fmtTime(st.optLong("expiresAt", 0))
                     + "\n범위: 콘솔 MCP 도구 (업로드·테스트 푸시·검토 신청·지표)\n"
                     + "최종 출시는 웹 콘솔 전용이라 여기서 하지 않아요.";
-            new AlertDialog.Builder(this)
-                    .setTitle("토스 콘솔 연결")
-                    .setMessage(body)
-                    .setPositiveButton("닫기", null)
-                    .setNegativeButton("연결 해제", (d, w) -> {
+            styledDialog("토스 콘솔 연결", dialogMessage(body),
+                    new DialogBtn("연결 해제", Color.rgb(255, 59, 48), true, v -> {
                         consoleAuth.clear();
                         refreshConsoleLine();
                         toast("콘솔 연결을 해제했어요");
-                    })
-                    .show();
+                    }),
+                    new DialogBtn("닫기", BLUE, true, null));
         } else {
             new Thread(() -> {
                 try {
@@ -1549,15 +1644,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     @Override
     public void showSharePanel(String message) {
         runOnUiThread(() -> {
-            TextView tv = new TextView(this);
-            tv.setText(message + "\n\n(셸 목업 공유 시트 — 실제로 전송되지 않아요)");
-            tv.setPadding(48, 32, 48, 8);
-            tv.setTextSize(15);
-            new AlertDialog.Builder(this)
-                    .setTitle("공유하기")
-                    .setView(tv)
-                    .setPositiveButton("닫기", null)
-                    .show();
+            styledDialog("공유하기",
+                    dialogMessage(message + "\n\n(셸 목업 공유 시트 — 실제로 전송되지 않아요)"),
+                    new DialogBtn("닫기", BLUE, true, null));
         });
     }
 
@@ -1579,6 +1668,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             fakeAdDialog.setOnDismissListener(d -> onClosed.run());
             fakeAdDialog.show();
             if (fakeAdDialog.getWindow() != null) {
+                fakeAdDialog.getWindow().setBackgroundDrawable(
+                        new ColorDrawable(Color.TRANSPARENT));
                 fakeAdDialog.getWindow().setLayout(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT);
@@ -1624,17 +1715,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     @Override
     public void showMockPanel(String title, String body, Runnable onClose) {
         runOnUiThread(() -> {
-            TextView tv = new TextView(this);
-            tv.setText(body);
-            tv.setPadding(48, 32, 48, 8);
-            tv.setTextSize(15);
-            AlertDialog d = new AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setView(tv)
-                    .setPositiveButton("닫기", null)
-                    .create();
+            AlertDialog d = styledDialog(title, dialogMessage(body),
+                    new DialogBtn("닫기", BLUE, true, null));
             if (onClose != null) d.setOnDismissListener(x -> onClose.run());
-            d.show();
         });
     }
 
