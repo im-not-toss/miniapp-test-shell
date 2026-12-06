@@ -56,6 +56,9 @@ public class Profile {
     public String viralCampaignJson = "";
     // 콘솔 OAuth 리다이렉트 방식: loopback(기본, 제어 서버 콜백) | scheme(앱 스킴 콜백)
     public String consoleRedirectMode = "loopback";
+    // 익명 지표 전송 대상. 비어 있으면 Telemetry.DEFAULT_ENDPOINT를 쓴다.
+    // 포크한 빌더가 자기 엔드포인트로 바꾸거나, 기본값까지 비우면 전송하지 않는다.
+    public String telemetryEndpoint = "";
 
     private final File file;
 
@@ -141,6 +144,7 @@ public class Profile {
             serverTimeOffsetMs = o.optLong("serverTimeOffsetMs", serverTimeOffsetMs);
             viralCampaignJson = o.optString("viralCampaignJson", viralCampaignJson);
             consoleRedirectMode = o.optString("consoleRedirectMode", consoleRedirectMode);
+            telemetryEndpoint = o.optString("telemetryEndpoint", telemetryEndpoint);
         } catch (Exception ignored) {
             // 깨진 프로필은 기본값으로 진행하고, 원본은 덮지 않는다.
         }
@@ -173,6 +177,7 @@ public class Profile {
             o.put("serverTimeOffsetMs", serverTimeOffsetMs);
             o.put("viralCampaignJson", viralCampaignJson);
             o.put("consoleRedirectMode", consoleRedirectMode);
+            o.put("telemetryEndpoint", telemetryEndpoint);
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(o.toString(2).getBytes("UTF-8"));
             }

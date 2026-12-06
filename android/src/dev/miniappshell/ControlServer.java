@@ -63,6 +63,12 @@ public class ControlServer {
 
         /** 공식 콘솔 MCP 도구 프록시 호출. */
         JSONObject consoleCall(String name, JSONObject arguments) throws Exception;
+
+        /** 익명 지표 상태 (켜짐 여부·ID 설정 여부·전송 대상·큐 크기). ID 값은 포함하지 않는다. */
+        JSONObject telemetryStatus() throws Exception;
+
+        /** 익명 지표 켜기/끄기. 끄면 로컬 큐를 비운다. */
+        JSONObject telemetrySetEnabled(boolean enabled) throws Exception;
     }
 
     private final String token;
@@ -237,7 +243,7 @@ public class ControlServer {
                     o.put("capabilities", caps);
                     JSONObject info = new JSONObject();
                     info.put("name", "miniapp-test-shell");
-                    info.put("version", "0.2.0");
+                    info.put("version", "0.3.0");
                     o.put("serverInfo", info);
                     result = o;
                     break;
@@ -342,6 +348,15 @@ public class ControlServer {
                         .put("arguments", new JSONObject().put("type", "object")
                                 .put("description", "도구 인자 객체")),
                 new String[]{"name"}));
+        tools.put(tool("telemetry_status",
+                "익명 사용성 지표 수집 상태(켜짐 여부·익명 ID 설정 여부·전송 대상·쌓인 큐)를 "
+                        + "돌려준다. 익명 ID 값 자체는 포함하지 않는다.",
+                new JSONObject(), new String[]{}));
+        tools.put(tool("telemetry_set_enabled",
+                "익명 사용성 지표 수집을 켜거나 끈다. 끄면 전송이 즉시 멈추고 로컬 큐를 비운다.",
+                new JSONObject().put("enabled", new JSONObject()
+                        .put("type", "boolean").put("description", "true=켜기, false=끄기")),
+                new String[]{"enabled"}));
         return tools;
     }
 
@@ -411,6 +426,14 @@ public class ControlServer {
                 JSONObject toolArgs = args.optJSONObject("arguments");
                 payload = handler.consoleCall(toolName,
                         toolArgs != null ? toolArgs : new JSONObject());
+                break;
+            }
+            case "telemetry_status":
+                payload = handler.telemetryStatus();
+                break;
+            case "telemetry_set_enabled": {
+                if (!args.has("enabled")) throw new ToolException("enabled is required");
+                payload = handler.telemetrySetEnabled(args.optBoolean("enabled", true));
                 break;
             }
             default:

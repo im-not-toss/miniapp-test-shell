@@ -27,7 +27,7 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
   -A assets \
   --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 2 --version-name 0.2.0
+  --version-code 3 --version-name 0.3.0
 
 find src "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 javac -encoding UTF-8 -cp "$JAR" -d "$OUT/classes" @"$OUT/sources.txt"

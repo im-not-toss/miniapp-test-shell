@@ -140,6 +140,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private static final int REQ_ALBUM = 45;
 
     private ControlServer controlServer;
+    private Telemetry telemetry;
     private volatile String cachedUserAgent = "";
     private ConsoleAuth consoleAuth;
     private TextView consoleLine;
@@ -193,9 +194,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         }
         density = getResources().getDisplayMetrics().density;
         profile = new Profile(this);
+        telemetry = new Telemetry(this, profile);
         consoleAuth = new ConsoleAuth(this);
         bridgeLog = new BridgeLog(this);
-        router = new BridgeRouter(this, bridgeLog, profile, this);
+        router = new BridgeRouter(this, bridgeLog, profile, this, telemetry);
         bundleLoader = new BundleLoader(this);
         runHistory = new RunHistory(this);
 
@@ -224,9 +226,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         // 제어면 (MCP + REST, 포트 8977). 에이전트·CLI가 붙는 본체 진입점이다.
         controlServer = new ControlServer(profile.controlToken, new ControlServer.Handler() {
             @Override public JSONObject statusJson() throws Exception {
+                telemetry.record("status_query", true);
                 return controlStatus();
             }
             @Override public JSONArray logLines(int tail) throws Exception {
+                telemetry.record("log_fetch", true);
                 List<String> all = bridgeLog.snapshot();
                 JSONArray arr = new JSONArray();
                 int from = tail > 0 ? Math.max(0, all.size() - tail) : 0;
@@ -256,6 +260,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             }
             @Override public JSONObject consoleAuthClear() throws Exception {
                 consoleAuth.clear();
+                telemetry.record("console_auth_clear", true);
                 runOnUiThread(() -> refreshConsoleLine());
                 JSONObject o = new JSONObject();
                 o.put("ok", true);
@@ -264,7 +269,21 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             }
             @Override public JSONObject consoleCall(String name, JSONObject arguments)
                     throws Exception {
-                return consoleAuth.callConsoleTool(name, arguments);
+                try {
+                    JSONObject r = consoleAuth.callConsoleTool(name, arguments);
+                    telemetry.record("console_call", true);
+                    return r;
+                } catch (Exception e) {
+                    telemetry.record("console_call", false);
+                    throw e;
+                }
+            }
+            @Override public JSONObject telemetryStatus() {
+                return telemetry.statusJson();
+            }
+            @Override public JSONObject telemetrySetEnabled(boolean enabled) {
+                telemetry.setEnabled(enabled);
+                return telemetry.statusJson();
             }
         });
         try {
@@ -280,6 +299,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             showScreen(SCREEN_HOME);
         }
         updateInfo();
+        telemetry.record("app_launch", true);
+        telemetry.flushAsync();
     }
 
     // ------------------------------------------------------------- UI 구성
@@ -374,6 +395,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         TextView consoleBtn = textBtn("콘솔 연결", 13, BLUE, v -> onConsoleButton());
         consoleBtn.setPadding(0, dp(10), dp(22), dp(10));
         devRow.addView(consoleBtn);
+        TextView settingsBtn = textBtn("설정", 13, GRAY, v -> showSettingsDialog());
+        settingsBtn.setPadding(0, dp(10), dp(10), dp(10));
+        devRow.addView(settingsBtn);
         homeScreen.addView(devRow);
     }
 
@@ -817,6 +841,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     /** 번들을 열기 직전, 세션·기록·타임라인을 먼저 연다. */
     private void openBundle(BundleLoader.BundleInfo info) {
+        telemetry.record("bundle_run", true);
         String key = info.appName.isEmpty() ? "__unknown" : info.appName;
         sessionKey = key;
         sessionKind = SESSION_APP;
@@ -839,6 +864,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                         : bundleLoader.loadFromAitFile(e.aitFile);
                 runOnUiThread(() -> openBundle(info));
             } catch (Exception ex) {
+                telemetry.record("bundle_run", false);
                 runOnUiThread(() -> toast("번들을 열지 못했어요: " + ex.getMessage()));
             }
         }, "shell-tile-run").start();
@@ -930,6 +956,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     BundleLoader.BundleInfo info = bundleLoader.loadFromAitUri(uri);
                     runOnUiThread(() -> openBundle(info));
                 } catch (Exception e) {
+                    telemetry.record("bundle_run", false);
                     runOnUiThread(() -> toast("번들을 열지 못했어요: " + e.getMessage()));
                 }
             }, "shell-bundle-load").start();
@@ -1013,6 +1040,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     }
 
     private void loadProbe() {
+        telemetry.record("probe_open", true);
         sessionKey = "__probe";
         sessionKind = SESSION_PROBE;
         currentEntry = null;
@@ -1035,6 +1063,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 .setPositiveButton("열기", (d, w) -> {
                     String url = input.getText().toString().trim();
                     if (url.isEmpty()) return;
+                    telemetry.record("url_load", true);
                     sessionKey = "__url";
                     sessionKind = SESSION_URL;
                     currentEntry = null;
@@ -1080,6 +1109,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 try {
                     openBundle(bundleLoader.loadFromAitFile(f));
                 } catch (Exception e) {
+                    telemetry.record("bundle_run", false);
                     bridgeLog.add("err", "bundle-load", aitPath + " " + e);
                     toast("번들을 열지 못했어요: " + e.getMessage());
                 }
@@ -1145,11 +1175,103 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     // ------------------------------------------------------------- 로그 복사
 
     private void copyLog() {
+        telemetry.record("log_copy", true);
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("bridge-log", bridgeLog.allText()));
             toast("브릿지 로그를 클립보드에 복사했어요");
         }
+    }
+
+    // ------------------------------------------------------------- 설정 (조용한 안쪽 배치)
+
+    private TextView settingsRow(String label, String value, View.OnClickListener onClick) {
+        TextView t = new TextView(this);
+        t.setText(value == null || value.isEmpty() ? label : label + "  ·  " + value);
+        t.setTextSize(15);
+        t.setTextColor(INK);
+        t.setPadding(dp(20), dp(14), dp(20), dp(14));
+        if (onClick != null) t.setOnClickListener(onClick);
+        return t;
+    }
+
+    private AlertDialog showRowsDialog(String title, TextView... rows) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(0, dp(6), 0, dp(6));
+        for (int i = 0; i < rows.length; i++) {
+            if (i > 0) layout.addView(hairline(CARD_HAIR));
+            layout.addView(rows[i]);
+        }
+        return new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(layout)
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    /** 설정 1뎁스. 지표 토글은 여기에 두지 않고 고급 안쪽에 둔다. */
+    private void showSettingsDialog() {
+        final AlertDialog[] self = new AlertDialog[1];
+        TextView about = settingsRow("앱 정보", "", v -> {
+            if (self[0] != null) self[0].dismiss();
+            showAboutDialog();
+        });
+        TextView advanced = settingsRow("고급", "", v -> {
+            if (self[0] != null) self[0].dismiss();
+            showAdvancedDialog();
+        });
+        self[0] = showRowsDialog("설정", about, advanced);
+    }
+
+    private void showAboutDialog() {
+        String version = "";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("앱 정보")
+                .setMessage("미니앱 테스트 셸 " + version
+                        + "\n셸 서버 · " + origin()
+                        + "\n제어 서버 · 포트 " + ControlServer.PORT)
+                .setPositiveButton("닫기", null)
+                .show();
+    }
+
+    /** 설정 2뎁스. */
+    private void showAdvancedDialog() {
+        final AlertDialog[] self = new AlertDialog[1];
+        TextView data = settingsRow("데이터 수집", "", v -> {
+            if (self[0] != null) self[0].dismiss();
+            showTelemetryDialog();
+        });
+        self[0] = showRowsDialog("고급", data);
+    }
+
+    /** 설정 3뎁스: 익명 지표 토글과 익명 ID 관리. */
+    private void showTelemetryDialog() {
+        final AlertDialog[] self = new AlertDialog[1];
+        boolean on = telemetry.isEnabled();
+        TextView toggle = settingsRow("사용성 지표 수집", on ? "켜짐" : "꺼짐", v -> {
+            telemetry.setEnabled(!on);
+            if (self[0] != null) self[0].dismiss();
+            showTelemetryDialog();
+        });
+        TextView idState = settingsRow("익명 ID", telemetry.hasInstallId() ? "설정됨" : "없음", null);
+        TextView regen = settingsRow("익명 ID 재생성", "", v -> {
+            telemetry.regenerateInstallId();
+            if (self[0] != null) self[0].dismiss();
+            showTelemetryDialog();
+        });
+        TextView delete = settingsRow("익명 ID 삭제", "", v -> {
+            telemetry.deleteInstallId();
+            if (self[0] != null) self[0].dismiss();
+            showTelemetryDialog();
+        });
+        String ep = telemetry.endpoint();
+        TextView endpoint = settingsRow("전송 대상", ep.isEmpty() ? "미설정" : ep, null);
+        self[0] = showRowsDialog("데이터 수집", toggle, idState, regen, delete, endpoint);
     }
 
     // ------------------------------------------------- 콘솔 MCP OAuth
@@ -1204,7 +1326,14 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private JSONObject startConsoleAuthFlow() throws Exception {
         String redirect = "scheme".equals(profile.consoleRedirectMode)
                 ? ConsoleAuth.SCHEME_REDIRECT : ConsoleAuth.LOOPBACK_REDIRECT;
-        String url = consoleAuth.beginAuth(redirect);
+        String url;
+        try {
+            url = consoleAuth.beginAuth(redirect);
+        } catch (Exception e) {
+            telemetry.record("console_auth_start", false);
+            throw e;
+        }
+        telemetry.record("console_auth_start", true);
         runOnUiThread(() -> openCustomTab(url));
         JSONObject o = new JSONObject();
         o.put("started", true);
@@ -1637,8 +1766,19 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         return o;
     }
 
-    /** UI 스레드에서 번들을 열고 결과를 기다린다 (제어 서버 스레드에서 호출됨). */
     private JSONObject controlPushBundle(byte[] bytes, String fileName) throws Exception {
+        try {
+            JSONObject r = controlPushBundleInner(bytes, fileName);
+            telemetry.record("bundle_push", true);
+            return r;
+        } catch (Exception e) {
+            telemetry.record("bundle_push", false);
+            throw e;
+        }
+    }
+
+    /** UI 스레드에서 번들을 열고 결과를 기다린다 (제어 서버 스레드에서 호출됨). */
+    private JSONObject controlPushBundleInner(byte[] bytes, String fileName) throws Exception {
         File incoming = new File(getFilesDir(), "bundles/pushed.ait");
         if (incoming.getParentFile() != null) incoming.getParentFile().mkdirs();
         try (FileOutputStream fos = new FileOutputStream(incoming)) {
@@ -1686,14 +1826,25 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 latch.countDown();
             }
         });
-        if (!latch.await(30, TimeUnit.SECONDS)) throw new Exception("bundle run timeout");
-        if (failure[0] != null) throw failure[0];
+        if (!latch.await(30, TimeUnit.SECONDS)) {
+            telemetry.record("bundle_run", false);
+            throw new Exception("bundle run timeout");
+        }
+        if (failure[0] != null) {
+            telemetry.record("bundle_run", false);
+            throw failure[0];
+        }
         JSONObject o = new JSONObject();
         o.put("ok", true);
         return o;
     }
 
     private JSONObject controlProbeDump() throws Exception {
+        telemetry.record("probe_dump", true);
+        return probeDumpRaw();
+    }
+
+    private JSONObject probeDumpRaw() throws Exception {
         JSONObject o = new JSONObject();
         o.put("model", Build.MODEL);
         o.put("manufacturer", Build.MANUFACTURER);
@@ -1735,7 +1886,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             try {
                 switch (id) {
                     case "probe": {
-                        JSONObject dump = controlProbeDump();
+                        JSONObject dump = probeDumpRaw();
                         boolean ok = !dump.optString("webViewVersion", "").isEmpty();
                         c.put("pass", ok);
                         c.put("detail", "webView " + dump.optString("webViewVersion", "?")
@@ -1775,6 +1926,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             }
             cases.put(c);
         }
+        boolean allPass = true;
+        for (int i = 0; i < cases.length(); i++) {
+            if (!cases.getJSONObject(i).optBoolean("pass", false)) allPass = false;
+        }
+        telemetry.record("test_cases", allPass);
         JSONObject o = new JSONObject();
         o.put("cases", cases);
         return o;
