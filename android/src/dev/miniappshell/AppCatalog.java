@@ -142,11 +142,8 @@ public class AppCatalog {
         }
     }
 
-    private static void collectFromExternal(Context ctx,
-            java.util.Map<String, Entry> byApp) {
-        // 공용 /sdcard/miniapp-shell (Android 10 이하·권한 있을 때)과
-        // 앱 전용 외부 files/bundles (전 버전 무권한 — Android 11+ 스코프드
-        // 스토리지에서는 공용 경로가 안 읽혀 이쪽이 본 경로다)를 함께 본다.
+    /** 외부 .ait 후보 전체 (공용 경로 + 앱 전용 외부 경로). */
+    private static List<File> externalAitFiles(Context ctx) {
         List<File> all = new ArrayList<>();
         File shared = new File(Environment.getExternalStorageDirectory(), "miniapp-shell");
         File[] a = shared.listFiles((d, name) -> name.toLowerCase().endsWith(".ait"));
@@ -156,6 +153,64 @@ public class AppCatalog {
             File[] b = own.listFiles((d, name) -> name.toLowerCase().endsWith(".ait"));
             if (b != null) all.addAll(Arrays.asList(b));
         }
+        return all;
+    }
+
+    /** 로컬에 있는 번들 1건 (풀린 디렉토리 또는 .ait 파일). */
+    public static class LocalBundle {
+        public File dirFile;
+        public File aitFile;
+    }
+
+    /**
+     * 로컬 번들을 deploymentId로 전부 색인한다. 콘솔 빌드 목록의 각
+     * 버전을 로컬 실행·테스트 가능 여부와 짝짓는 데 쓴다. 내부 풀린
+     * 번들이 같은 deploymentId의 .ait보다 우선한다.
+     */
+    public static java.util.Map<String, LocalBundle> localBundlesByDeployment(Context ctx) {
+        java.util.Map<String, LocalBundle> out = new java.util.HashMap<>();
+        File bundles = new File(ctx.getFilesDir(), "bundles");
+        File[] kids = bundles.listFiles();
+        if (kids != null) {
+            for (File kid : kids) {
+                if (!kid.isDirectory()) continue;
+                File bj = new File(kid, "bundle.json");
+                if (!bj.exists()) continue;
+                try {
+                    JSONObject o = new JSONObject(
+                            new String(BundleLoader.readAll(bj), "UTF-8"));
+                    String dep = o.optString("deploymentId", "");
+                    if (dep.isEmpty() || out.containsKey(dep)) continue;
+                    LocalBundle lb = new LocalBundle();
+                    lb.dirFile = kid;
+                    out.put(dep, lb);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        for (File f : externalAitFiles(ctx)) {
+            try (ZipFile zf = new ZipFile(BundleLoader.cleanedCopy(ctx, f))) {
+                ZipEntry bj = zf.getEntry("bundle.json");
+                if (bj == null) continue;
+                JSONObject o = new JSONObject(
+                        new String(readAll(zf.getInputStream(bj)), "UTF-8"));
+                String dep = o.optString("deploymentId", "");
+                if (dep.isEmpty() || out.containsKey(dep)) continue;
+                LocalBundle lb = new LocalBundle();
+                lb.aitFile = f;
+                out.put(dep, lb);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    private static void collectFromExternal(Context ctx,
+            java.util.Map<String, Entry> byApp) {
+        // 공용 /sdcard/miniapp-shell (Android 10 이하·권한 있을 때)과
+        // 앱 전용 외부 files/bundles (전 버전 무권한 — Android 11+ 스코프드
+        // 스토리지에서는 공용 경로가 안 읽혀 이쪽이 본 경로다)를 함께 본다.
+        List<File> all = externalAitFiles(ctx);
         if (all.isEmpty()) return;
         all.sort((x, y) -> Long.compare(y.lastModified(), x.lastModified()));
         for (File f : all) {

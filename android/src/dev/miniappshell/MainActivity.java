@@ -80,6 +80,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private static final int SCREEN_HOME = 0;
     private static final int SCREEN_DETAIL = 1;
     private static final int SCREEN_RUN = 2;
+    private static final int SCREEN_CONSOLE = 3;
 
     private static final int SESSION_NONE = 0;
     private static final int SESSION_APP = 1;
@@ -91,6 +92,12 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private LinearLayout homeScreen;
     private LinearLayout detailScreen;
     private LinearLayout runScreen;
+    private LinearLayout consoleScreen;
+    private LinearLayout consoleList;
+    private TextView consoleStatus;
+    private TextView consoleBack;
+    private long consoleWorkspaceId;
+    private JSONObject consoleCurrentApp;
     private LinearLayout tilesContainer;
     private TextView connLine;
 
@@ -388,9 +395,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         buildHomeScreen();
         buildDetailScreen();
         buildRunScreen();
+        buildConsoleScreen();
         root.addView(homeScreen);
         root.addView(detailScreen);
         root.addView(runScreen);
+        root.addView(consoleScreen);
         setContentView(root);
     }
 
@@ -447,7 +456,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         TextView copyBtn = textBtn("로그 복사", 13, BLUE, v -> copyLog());
         copyBtn.setPadding(0, dp(10), dp(22), dp(10));
         devRow.addView(copyBtn);
-        TextView consoleBtn = textBtn("콘솔 연결", 13, BLUE, v -> onConsoleButton());
+        TextView consoleBtn = textBtn("콘솔", 13, BLUE, v -> showScreen(SCREEN_CONSOLE));
         consoleBtn.setPadding(0, dp(10), dp(22), dp(10));
         devRow.addView(consoleBtn);
         TextView settingsBtn = textBtn("설정", 13, GRAY, v -> showSettingsDialog());
@@ -591,8 +600,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         homeScreen.setVisibility(target == SCREEN_HOME ? View.VISIBLE : View.GONE);
         detailScreen.setVisibility(target == SCREEN_DETAIL ? View.VISIBLE : View.GONE);
         runScreen.setVisibility(target == SCREEN_RUN ? View.VISIBLE : View.GONE);
+        consoleScreen.setVisibility(target == SCREEN_CONSOLE ? View.VISIBLE : View.GONE);
         if (target == SCREEN_HOME) refreshHome();
         if (target == SCREEN_RUN) renderRunTimeline();
+        if (target == SCREEN_CONSOLE) renderConsoleApps();
     }
 
     private void refreshHome() {
@@ -1447,6 +1458,360 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         }
     }
 
+    // ------------------------------------------------- 콘솔 화면
+    //
+    // 콘솔 연결은 통로만 여는 게 아니라 여기서 앱 → 빌드(버전) 목록을
+    // 불러오고, 버전을 골라 로컬 번들로 실행·테스트하는 것까지가 한
+    // 흐름이다. 데이터는 공식 콘솔 MCP 도구(workspace_list·bundle_list·
+    // bundle_get_live_version·bundle_test_push)를 인가된 연결로 부른다.
+
+    private void buildConsoleScreen() {
+        consoleScreen = new LinearLayout(this);
+        consoleScreen.setOrientation(LinearLayout.VERTICAL);
+        consoleScreen.setBackgroundColor(BG);
+        consoleScreen.setVisibility(View.GONE);
+
+        consoleBack = textBtn("‹ 홈", 15, BLUE, v -> {
+            if (consoleCurrentApp != null) {
+                renderConsoleApps();
+            } else {
+                showScreen(SCREEN_HOME);
+            }
+        });
+        consoleBack.setPadding(dp(16), dp(12), dp(16), dp(4));
+        consoleScreen.addView(consoleBack);
+
+        TextView title = new TextView(this);
+        title.setText("토스 콘솔");
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(INK);
+        title.setPadding(dp(16), dp(2), dp(16), dp(4));
+        consoleScreen.addView(title);
+
+        consoleStatus = new TextView(this);
+        consoleStatus.setTextSize(13);
+        consoleStatus.setTextColor(GRAY);
+        consoleStatus.setPadding(dp(16), 0, dp(16), dp(12));
+        consoleScreen.addView(consoleStatus);
+
+        consoleList = new LinearLayout(this);
+        consoleList.setOrientation(LinearLayout.VERTICAL);
+        consoleList.setPadding(dp(16), 0, dp(16), dp(16));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(consoleList);
+        consoleScreen.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    /** 콘솔 MCP 응답 껍질(result.content[0].text)을 벗긴다. 오류면 예외. */
+    private String consoleText(JSONObject rpc) throws Exception {
+        JSONObject result = rpc.optJSONObject("result");
+        if (result == null) throw new Exception("콘솔 응답이 비었어요");
+        JSONArray content = result.optJSONArray("content");
+        String text = (content != null && content.length() > 0
+                && content.optJSONObject(0) != null)
+                ? content.optJSONObject(0).optString("text", "") : "";
+        if (result.optBoolean("isError", false)) throw new Exception(text);
+        return text;
+    }
+
+    private LinearLayout consoleCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bgd = new GradientDrawable();
+        bgd.setColor(Color.WHITE);
+        bgd.setCornerRadius(dp(20));
+        card.setBackground(bgd);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (consoleList.getChildCount() > 0) lp.topMargin = dp(12);
+        consoleList.addView(card, lp);
+        return card;
+    }
+
+    private void consoleRow(LinearLayout card, String title, String sub,
+            boolean first, View.OnClickListener onClick) {
+        if (!first) card.addView(hairline(CARD_HAIR));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(20), dp(12), dp(20), dp(12));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(16);
+        t.setTextColor(INK);
+        row.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12);
+            s.setTextColor(GRAY);
+            s.setPadding(0, dp(2), 0, 0);
+            row.addView(s);
+        }
+        if (onClick != null) {
+            row.setOnClickListener(onClick);
+            addPressDim(row, 0, false);
+        }
+        card.addView(row);
+    }
+
+    private void renderConsoleApps() {
+        consoleCurrentApp = null;
+        consoleBack.setText("‹ 홈");
+        consoleList.removeAllViews();
+        if (!consoleAuth.isConnected()) {
+            consoleStatus.setText("연결되지 않았어요");
+            LinearLayout card = consoleCard();
+            consoleRow(card, "콘솔 연결",
+                    "토스 계정으로 인가하면 앱과 빌드를 불러올 수 있어요",
+                    true, v -> new Thread(() -> {
+                        try {
+                            startConsoleAuthFlow();
+                        } catch (Exception e) {
+                            runOnUiThread(() -> toast(
+                                    "인가를 시작하지 못했어요: " + e.getMessage()));
+                        }
+                    }, "console-auth").start());
+            return;
+        }
+        consoleStatus.setText("앱 목록을 불러오는 중…");
+        new Thread(() -> {
+            try {
+                String text = consoleText(consoleAuth.callConsoleTool(
+                        "workspace_list", new JSONObject()));
+                JSONArray workspaces = new JSONArray(text);
+                runOnUiThread(() -> showConsoleApps(workspaces));
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    consoleStatus.setText("불러오지 못했어요");
+                    toast(String.valueOf(e.getMessage()));
+                });
+            }
+        }, "console-apps").start();
+    }
+
+    private void showConsoleApps(JSONArray workspaces) {
+        consoleList.removeAllViews();
+        LinearLayout card = consoleCard();
+        int count = 0;
+        for (int i = 0; i < workspaces.length(); i++) {
+            JSONObject ws = workspaces.optJSONObject(i);
+            if (ws == null) continue;
+            final long wsId = ws.optLong("id", 0);
+            JSONArray apps = ws.optJSONArray("miniApps");
+            if (apps == null) continue;
+            for (int j = 0; j < apps.length(); j++) {
+                final JSONObject app = apps.optJSONObject(j);
+                if (app == null) continue;
+                String sub = app.optString("appName", "")
+                        + " · " + app.optString("status", "");
+                consoleRow(card,
+                        app.optString("title", app.optString("appName", "")),
+                        sub, count == 0, v -> {
+                            consoleWorkspaceId = wsId;
+                            renderConsoleBuilds(app);
+                        });
+                count++;
+            }
+        }
+        consoleStatus.setText("앱 " + count + "개 · 앱을 누르면 빌드 목록을 불러와요");
+        LinearLayout foot = consoleCard();
+        consoleRow(foot, "연결 해제", null, true, v -> {
+            consoleAuth.clear();
+            refreshConsoleLine();
+            renderConsoleApps();
+        });
+    }
+
+    private void renderConsoleBuilds(final JSONObject app) {
+        consoleCurrentApp = app;
+        consoleBack.setText("‹ 앱 목록");
+        consoleList.removeAllViews();
+        consoleStatus.setText(app.optString("title", "") + " 빌드를 불러오는 중…");
+        final long wsId = consoleWorkspaceId;
+        final long miniAppId = app.optLong("miniAppId", 0);
+        new Thread(() -> {
+            try {
+                java.util.Map<String, AppCatalog.LocalBundle> local =
+                        AppCatalog.localBundlesByDeployment(MainActivity.this);
+                String liveDep = "";
+                try {
+                    JSONObject args = new JSONObject();
+                    args.put("workspaceId", wsId);
+                    args.put("miniAppId", miniAppId);
+                    String lt = consoleText(consoleAuth.callConsoleTool(
+                            "bundle_get_live_version", args));
+                    liveDep = new JSONObject(lt).optString("deploymentId", "");
+                } catch (Exception ignored) {
+                    // 라이브 판정은 부가 정보다. 실패해도 목록은 띄운다.
+                }
+                List<JSONObject> builds = new ArrayList<>();
+                int page = 0;
+                while (page < 10) {
+                    JSONObject args = new JSONObject();
+                    args.put("workspaceId", wsId);
+                    args.put("miniAppId", miniAppId);
+                    args.put("page", page);
+                    String text = consoleText(consoleAuth.callConsoleTool(
+                            "bundle_list", args));
+                    JSONObject d = new JSONObject(text);
+                    JSONArray contents = d.optJSONArray("contents");
+                    if (contents != null) {
+                        for (int i = 0; i < contents.length(); i++) {
+                            JSONObject it = contents.optJSONObject(i);
+                            if (it != null) builds.add(it);
+                        }
+                    }
+                    if (page + 1 >= d.optInt("totalPage", 1)) break;
+                    page++;
+                }
+                final String live = liveDep;
+                runOnUiThread(() -> showConsoleBuilds(app, builds, local, live));
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    consoleStatus.setText("빌드를 불러오지 못했어요");
+                    toast(String.valueOf(e.getMessage()));
+                });
+            }
+        }, "console-builds").start();
+    }
+
+    private void showConsoleBuilds(final JSONObject app, List<JSONObject> builds,
+            final java.util.Map<String, AppCatalog.LocalBundle> local,
+            String liveDep) {
+        consoleList.removeAllViews();
+        LinearLayout card = consoleCard();
+        for (int i = 0; i < builds.size(); i++) {
+            final JSONObject item = builds.get(i);
+            String dep = item.optString("deploymentId", "");
+            StringBuilder sub = new StringBuilder();
+            sub.append(item.optString("reviewStatus", ""));
+            sub.append(item.optBoolean("deployed", false) ? " · 출시됨" : " · 미출시");
+            if (!liveDep.isEmpty() && liveDep.equals(dep)) sub.append(" · 라이브");
+            if (local.containsKey(dep)) sub.append(" · 로컬 있음");
+            String date = fmtTs(item.optJSONArray("regTs"));
+            if (!date.isEmpty()) sub.append(" · ").append(date);
+            String memo = item.optString("memo", "");
+            if (!memo.isEmpty()) sub.append("\n").append(memo);
+            final AppCatalog.LocalBundle lb = local.get(dep);
+            consoleRow(card, item.optString("versionName", ""), sub.toString(),
+                    i == 0, v -> showBuildDialog(app, item, lb));
+        }
+        consoleStatus.setText(app.optString("title", "")
+                + " · 빌드 " + builds.size() + "개 · 버전을 누르면 실행·테스트할 수 있어요");
+    }
+
+    private String fmtTs(JSONArray a) {
+        if (a == null || a.length() < 3) return "";
+        return a.optInt(0) + "-" + twoDigits(a.optInt(1)) + "-" + twoDigits(a.optInt(2));
+    }
+
+    private String twoDigits(int n) {
+        return n < 10 ? "0" + n : String.valueOf(n);
+    }
+
+    private void showBuildDialog(final JSONObject app, final JSONObject item,
+            final AppCatalog.LocalBundle local) {
+        StringBuilder b = new StringBuilder();
+        b.append("버전 · ").append(item.optString("versionName", ""));
+        b.append("\n배포 ID · ").append(item.optString("deploymentId", ""));
+        b.append("\n검토 · ").append(item.optString("reviewStatus", ""));
+        b.append("\n출시 · ").append(item.optBoolean("deployed", false) ? "출시됨" : "미출시");
+        b.append("\n테스트 · ").append(item.optBoolean("isTested", false) ? "완료" : "안 함");
+        b.append("\nSDK · ").append(item.optString("sdkVersion", ""));
+        String memo = item.optString("memo", "");
+        if (!memo.isEmpty()) b.append("\n메모 · ").append(memo);
+        String note = item.optString("releaseNote", "");
+        if (!note.isEmpty()) b.append("\n릴리스 노트 · ").append(note);
+        if (local == null) {
+            b.append("\n\n이 버전의 번들이 이 기기에 없어요. 실행·테스트는 "
+                    + "번들을 먼저 넣어 둔 기기에서만 돼요.");
+        }
+        List<DialogBtn> btns = new ArrayList<>();
+        if (local != null) {
+            btns.add(new DialogBtn("이 버전 실행", BLUE, true,
+                    v -> runLocalBundle(local)));
+            btns.add(new DialogBtn("테스트 실행", BLUE, true,
+                    v -> runLocalBundleWithTests(local)));
+        }
+        btns.add(new DialogBtn("테스트 푸시", GRAY, true,
+                v -> testPush(app, item)));
+        btns.add(new DialogBtn("닫기", BLUE, true, null));
+        styledDialog(item.optString("versionName", "빌드"),
+                dialogMessage(b.toString()), btns.toArray(new DialogBtn[0]));
+    }
+
+    private void runLocalBundle(final AppCatalog.LocalBundle lb) {
+        new Thread(() -> {
+            try {
+                BundleLoader.BundleInfo info = lb.dirFile != null
+                        ? bundleLoader.loadFromDir(lb.dirFile)
+                        : bundleLoader.loadFromAitFile(lb.aitFile);
+                runOnUiThread(() -> openBundle(info));
+            } catch (Exception ex) {
+                runOnUiThread(() -> toast("번들을 열지 못했어요: " + ex.getMessage()));
+            }
+        }, "console-run-bundle").start();
+    }
+
+    /** 버전을 열고 내장 자가 테스트 케이스를 돌려 결과를 다이얼로그로 낸다. */
+    private void runLocalBundleWithTests(final AppCatalog.LocalBundle lb) {
+        new Thread(() -> {
+            try {
+                BundleLoader.BundleInfo info = lb.dirFile != null
+                        ? bundleLoader.loadFromDir(lb.dirFile)
+                        : bundleLoader.loadFromAitFile(lb.aitFile);
+                runOnUiThread(() -> openBundle(info));
+                Thread.sleep(2000);
+                JSONObject result = controlRunCases(null);
+                JSONArray cases = result.optJSONArray("cases");
+                StringBuilder b = new StringBuilder();
+                int pass = 0;
+                if (cases != null) {
+                    for (int i = 0; i < cases.length(); i++) {
+                        JSONObject c = cases.optJSONObject(i);
+                        if (c == null) continue;
+                        boolean ok = c.optBoolean("pass", false);
+                        if (ok) pass++;
+                        b.append(ok ? "통과 · " : "실패 · ")
+                                .append(c.optString("id", ""))
+                                .append("\n")
+                                .append(c.optString("detail", ""))
+                                .append("\n\n");
+                    }
+                }
+                final String text = b.toString().trim();
+                final int passCount = pass;
+                final int total = cases != null ? cases.length() : 0;
+                runOnUiThread(() -> styledDialog(
+                        "테스트 결과 · " + passCount + "/" + total,
+                        dialogMessage(text),
+                        new DialogBtn("닫기", BLUE, true, null)));
+            } catch (Exception ex) {
+                runOnUiThread(() -> toast("테스트를 돌리지 못했어요: " + ex.getMessage()));
+            }
+        }, "console-run-tests").start();
+    }
+
+    private void testPush(final JSONObject app, final JSONObject item) {
+        new Thread(() -> {
+            try {
+                JSONObject args = new JSONObject();
+                args.put("workspaceId", consoleWorkspaceId);
+                args.put("miniAppId", app.optLong("miniAppId", 0));
+                args.put("deploymentId", item.optString("deploymentId", ""));
+                String text = consoleText(consoleAuth.callConsoleTool(
+                        "bundle_test_push", args));
+                runOnUiThread(() -> styledDialog("테스트 푸시",
+                        dialogMessage(text),
+                        new DialogBtn("닫기", BLUE, true, null)));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("테스트 푸시 실패: " + e.getMessage()));
+            }
+        }, "console-test-push").start();
+    }
+
     private void onConsoleButton() {
         if (consoleAuth.isConnected()) {
             JSONObject st = consoleAuth.statusJson();
@@ -2083,6 +2448,14 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     @Override
     public void onBackPressed() {
+        if (screen == SCREEN_CONSOLE) {
+            if (consoleCurrentApp != null) {
+                renderConsoleApps();
+            } else {
+                showScreen(SCREEN_HOME);
+            }
+            return;
+        }
         if (screen == SCREEN_DETAIL) {
             showScreen(SCREEN_HOME);
             return;
