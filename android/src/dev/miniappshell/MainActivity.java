@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
@@ -315,7 +316,60 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         t.setTextSize(sp);
         t.setTextColor(color);
         t.setOnClickListener(onClick);
+        addPressTextDim(t, color);
         return t;
+    }
+
+    /**
+     * 눌림 상태 표시 — 누르는 동안만 딤을 걸고, 떼거나 취소되면 즉시 되돌린다.
+     * 움직임(스케일·이동)은 쓰지 않는다: 눌렀다는 사실은 밝기 변화로만 전한다.
+     * 터치 리스너는 false를 돌려 클릭과 부모 스크롤 가로채기를 그대로 둔다.
+     */
+    private void addPressDim(final View v, final float cornerDp, final boolean oval) {
+        v.setOnTouchListener((view, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    GradientDrawable dim = new GradientDrawable();
+                    if (oval) {
+                        dim.setShape(GradientDrawable.OVAL);
+                    } else {
+                        dim.setCornerRadius(dp(cornerDp));
+                    }
+                    dim.setColor(Color.argb(46, 0, 0, 0));
+                    view.setForeground(dim);
+                    break;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    view.setForeground(null);
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
+    /** 텍스트만 있는 버튼은 글자색을 눌리는 동안 어둡게 바꿔 눌림을 전한다. */
+    private void addPressTextDim(final TextView t, final int baseColor) {
+        final int pressed = Color.rgb(
+                (int) (Color.red(baseColor) * 0.5f),
+                (int) (Color.green(baseColor) * 0.5f),
+                (int) (Color.blue(baseColor) * 0.5f));
+        t.setOnTouchListener((view, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    t.setTextColor(pressed);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    t.setTextColor(baseColor);
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
     }
 
     private View hairline(int color) {
@@ -453,6 +507,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         playWrap.setPadding(0, dp(10), 0, dp(14));
         detailPlay = new GlyphView(this, GlyphView.PLAY);
         detailPlay.setOnClickListener(v -> playDetail());
+        addPressDim(detailPlay, 0, true);
         playWrap.addView(detailPlay, new LinearLayout.LayoutParams(dp(56), dp(56)));
         detailScreen.addView(playWrap);
     }
@@ -629,6 +684,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             if ("__probe".equals(e.appName)) openProbeDetail();
             else openDetail(e);
         });
+        addPressDim(dots, 0, true);
 
         tile.setOnClickListener(v -> {
             if ("__probe".equals(e.appName)) {
@@ -640,6 +696,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 openDetail(e);
             }
         });
+        addPressDim(tile, 18, false);
         return tile;
     }
 
@@ -1191,7 +1248,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         t.setTextSize(15);
         t.setTextColor(INK);
         t.setPadding(dp(20), dp(14), dp(20), dp(14));
-        if (onClick != null) t.setOnClickListener(onClick);
+        if (onClick != null) {
+            t.setOnClickListener(onClick);
+            addPressDim(t, 0, false);
+        }
         return t;
     }
 
