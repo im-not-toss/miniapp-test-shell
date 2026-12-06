@@ -1,0 +1,1872 @@
+package dev.miniappshell;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 미니앱 테스트 셸 — 명세(miniapp-test-shell-spec-2026-12-05) 구현.
+ * 시스템 웹뷰 + 호스트 주입(__appsInTossConstants·__appsInToss) + 브릿지 라우터로
+ * 토스 미니앱 환경을 재현한다. 콘솔 테스트 푸시 수신은 범위 밖이다 (명세 0절).
+ *
+ * 화면은 단축어 문법으로
+ * 구성한다: 홈 = 큰 제목 + 번들 타일 2열 그리드 (탭 = 바로 실행, ••• = 상세),
+ * 상세 = 정보 카드 1개 + 브릿지 로그 타임라인, 실행 = 웹뷰 + 같은 타임라인이
+ * 상태판. 기능(브릿지·서버·번들 로드)은 1단계와 동일하고 화면만 이 구조다.
+ */
+public class MainActivity extends Activity implements BridgeRouter.Host, ShellServer.BootstrapProvider {
+
+    // 색 토큰 (정본 §4)
+    private static final int BG = Color.rgb(242, 242, 247);
+    private static final int INK = Color.rgb(28, 28, 30);
+    private static final int GRAY = Color.rgb(110, 110, 115);
+    private static final int HAIR = Color.rgb(198, 198, 200);
+    private static final int CARD_HAIR = Color.rgb(229, 229, 234);
+    private static final int BLUE = Color.rgb(0, 122, 255);
+
+    private static final int SCREEN_HOME = 0;
+    private static final int SCREEN_DETAIL = 1;
+    private static final int SCREEN_RUN = 2;
+
+    private static final int SESSION_NONE = 0;
+    private static final int SESSION_APP = 1;
+    private static final int SESSION_PROBE = 2;
+    private static final int SESSION_URL = 3;
+
+    private WebView webView;
+
+    private LinearLayout homeScreen;
+    private LinearLayout detailScreen;
+    private LinearLayout runScreen;
+    private LinearLayout tilesContainer;
+    private TextView connLine;
+
+    private TextView detailTitle;
+    private LinearLayout detailCard;
+    private LinearLayout detailTimeline;
+    private ScrollView detailTimelineScroll;
+    private TextView detailEmpty;
+    private GlyphView detailPlay;
+
+    private TextView runTitle;
+    private TextView runDetailBtn;
+    private TextView runCaption;
+    private TextView runToggle;
+    private LinearLayout runTimeline;
+    private ScrollView runTimelineScroll;
+    private ProgressLine progressLine;
+
+    private int screen = SCREEN_HOME;
+    private float density;
+
+    private Profile profile;
+    private BridgeLog bridgeLog;
+    private BridgeRouter router;
+    private ShellServer server;
+    private BundleLoader bundleLoader;
+    private BundleLoader.BundleInfo currentBundle;
+    private int serverPort;
+    private boolean urlMode;
+    private Dialog fakeAdDialog;
+
+    private RunHistory runHistory;
+    private List<AppCatalog.Entry> catalogEntries;
+    private AppCatalog.Entry detailEntry;
+    private boolean detailIsProbe;
+    private AppCatalog.Entry currentEntry;
+    private String sessionKey = "";
+    private int sessionKind = SESSION_NONE;
+    private String runLabel = "";
+    private final TimelineModel timeline = new TimelineModel();
+    private boolean timelineExpanded;
+
+    private ValueCallback<Uri[]> fileChooserCallback;
+
+    private static final int REQ_PICK_AIT = 41;
+    private static final int REQ_WEB_FILE = 42;
+    private static final int REQ_PERM = 43;
+    private static final int REQ_CAMERA = 44;
+    private static final int REQ_ALBUM = 45;
+
+    private ControlServer controlServer;
+    private volatile String cachedUserAgent = "";
+    private ConsoleAuth consoleAuth;
+    private TextView consoleLine;
+    private BridgeRouter.AlbumPickCallback albumPickCallback;
+    private BridgeRouter.CameraCallback cameraCallback;
+    private Runnable permCallback;
+    private Uri cameraOutputUri;
+    private TextView runBackBtn;
+    private TextView accessoryBtn;
+    private String accessoryId = "";
+
+    /** 페이지의 ReactNativeWebView.postMessage 수신구 (호스트 표면 H1). */
+    public class RNVInterface {
+        @JavascriptInterface
+        public void postMessage(String message) {
+            if (router != null) router.onMessage(message);
+        }
+    }
+
+    /** 실행 화면 상단의 헤어라인 진행선 — 두꺼운 진행 바를 쓰지 않는다. */
+    private class ProgressLine extends View {
+        private int progress = -1;
+        private final Paint p = new Paint();
+
+        ProgressLine(Context ctx) {
+            super(ctx);
+            p.setColor(BLUE);
+        }
+
+        void setProgress(int value) {
+            progress = value;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (progress < 0 || progress >= 100) return;
+            canvas.drawRect(0, 0, getWidth() * progress / 100f, getHeight(), p);
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT <= 32
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, 7);
+        }
+        density = getResources().getDisplayMetrics().density;
+        profile = new Profile(this);
+        consoleAuth = new ConsoleAuth(this);
+        bridgeLog = new BridgeLog(this);
+        router = new BridgeRouter(this, bridgeLog, profile, this);
+        bundleLoader = new BundleLoader(this);
+        runHistory = new RunHistory(this);
+
+        buildUi();
+        setupWebView();
+        prepareProbeFile();
+
+        bridgeLog.setListener(line -> {
+            timeline.feed(line);
+            runOnUiThread(() -> {
+                if (screen == SCREEN_RUN) renderRunTimeline();
+                if (screen == SCREEN_DETAIL && detailIsLive()) renderDetailTimeline();
+            });
+        });
+
+        server = new ShellServer();
+        server.setProvider(this);
+        server.setProbeFile(new File(getFilesDir(), "env-probe.html"));
+        try {
+            serverPort = server.start();
+            bridgeLog.add("host", "server", "http://127.0.0.1:" + serverPort);
+        } catch (Exception e) {
+            toast("로컬 서버를 켜지 못했어요: " + e.getMessage());
+        }
+
+        // 제어면 (MCP + REST, 포트 8977). 에이전트·CLI가 붙는 본체 진입점이다.
+        controlServer = new ControlServer(profile.controlToken, new ControlServer.Handler() {
+            @Override public JSONObject statusJson() throws Exception {
+                return controlStatus();
+            }
+            @Override public JSONArray logLines(int tail) throws Exception {
+                List<String> all = bridgeLog.snapshot();
+                JSONArray arr = new JSONArray();
+                int from = tail > 0 ? Math.max(0, all.size() - tail) : 0;
+                for (int i = from; i < all.size(); i++) arr.put(all.get(i));
+                return arr;
+            }
+            @Override public JSONObject pushBundle(byte[] bytes, String fileName) throws Exception {
+                return controlPushBundle(bytes, fileName);
+            }
+            @Override public JSONObject runBundle(String path) throws Exception {
+                return controlRunBundle(path);
+            }
+            @Override public JSONObject probeDump() throws Exception {
+                return controlProbeDump();
+            }
+            @Override public JSONObject runTestCases(JSONArray caseIds) throws Exception {
+                return controlRunCases(caseIds);
+            }
+            @Override public String oauthCallback(String query) {
+                return handleOauthCallbackQuery(query);
+            }
+            @Override public JSONObject consoleAuthStart() throws Exception {
+                return startConsoleAuthFlow();
+            }
+            @Override public JSONObject consoleAuthStatus() {
+                return consoleAuth.statusJson();
+            }
+            @Override public JSONObject consoleAuthClear() throws Exception {
+                consoleAuth.clear();
+                runOnUiThread(() -> refreshConsoleLine());
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("connected", false);
+                return o;
+            }
+            @Override public JSONObject consoleCall(String name, JSONObject arguments)
+                    throws Exception {
+                return consoleAuth.callConsoleTool(name, arguments);
+            }
+        });
+        try {
+            controlServer.start();
+            bridgeLog.add("host", "control-server",
+                    "http://0.0.0.0:" + ControlServer.PORT + " (MCP /mcp)");
+        } catch (Exception e) {
+            bridgeLog.add("err", "control-server", String.valueOf(e.getMessage()));
+        }
+
+        boolean intentHandled = handleIntent(getIntent());
+        if (!intentHandled) {
+            showScreen(SCREEN_HOME);
+        }
+        updateInfo();
+    }
+
+    // ------------------------------------------------------------- UI 구성
+
+    private int dp(float v) {
+        return (int) (v * density + 0.5f);
+    }
+
+    private TextView textBtn(String label, int sp, int color, View.OnClickListener onClick) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setOnClickListener(onClick);
+        return t;
+    }
+
+    private View hairline(int color) {
+        View v = new View(this);
+        v.setBackgroundColor(color);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        return v;
+    }
+
+    private void buildUi() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+
+        buildHomeScreen();
+        buildDetailScreen();
+        buildRunScreen();
+        root.addView(homeScreen);
+        root.addView(detailScreen);
+        root.addView(runScreen);
+        setContentView(root);
+    }
+
+    private void buildHomeScreen() {
+        homeScreen = new LinearLayout(this);
+        homeScreen.setOrientation(LinearLayout.VERTICAL);
+        homeScreen.setBackgroundColor(BG);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(20), dp(16), dp(16));
+
+        TextView title = new TextView(this);
+        title.setText("미니앱 테스트 셸");
+        title.setTextSize(34);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(INK);
+        content.addView(title);
+
+        tilesContainer = new LinearLayout(this);
+        tilesContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tcp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tcp.topMargin = dp(20);
+        content.addView(tilesContainer, tcp);
+        scroll.addView(content);
+        homeScreen.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        homeScreen.addView(hairline(HAIR));
+
+        connLine = new TextView(this);
+        connLine.setTextSize(12);
+        connLine.setTextColor(GRAY);
+        connLine.setPadding(dp(16), dp(8), dp(16), dp(2));
+        homeScreen.addView(connLine);
+
+        consoleLine = new TextView(this);
+        consoleLine.setTextSize(12);
+        consoleLine.setTextColor(GRAY);
+        consoleLine.setPadding(dp(16), 0, dp(16), dp(2));
+        homeScreen.addView(consoleLine);
+
+        LinearLayout devRow = new LinearLayout(this);
+        devRow.setOrientation(LinearLayout.HORIZONTAL);
+        devRow.setPadding(dp(16), 0, dp(16), dp(8));
+        TextView pickBtn = textBtn("번들 열기", 13, BLUE, v -> pickAitFile());
+        pickBtn.setPadding(0, dp(10), dp(22), dp(10));
+        devRow.addView(pickBtn);
+        TextView urlBtn = textBtn("URL 열기", 13, BLUE, v -> showUrlDialog());
+        urlBtn.setPadding(0, dp(10), dp(22), dp(10));
+        devRow.addView(urlBtn);
+        TextView copyBtn = textBtn("로그 복사", 13, BLUE, v -> copyLog());
+        copyBtn.setPadding(0, dp(10), dp(22), dp(10));
+        devRow.addView(copyBtn);
+        TextView consoleBtn = textBtn("콘솔 연결", 13, BLUE, v -> onConsoleButton());
+        consoleBtn.setPadding(0, dp(10), dp(22), dp(10));
+        devRow.addView(consoleBtn);
+        homeScreen.addView(devRow);
+    }
+
+    private void buildDetailScreen() {
+        detailScreen = new LinearLayout(this);
+        detailScreen.setOrientation(LinearLayout.VERTICAL);
+        detailScreen.setBackgroundColor(BG);
+        detailScreen.setVisibility(View.GONE);
+
+        TextView back = textBtn("‹ 홈", 15, BLUE, v -> showScreen(SCREEN_HOME));
+        back.setPadding(dp(16), dp(12), dp(16), dp(4));
+        detailScreen.addView(back);
+
+        detailTitle = new TextView(this);
+        detailTitle.setTextSize(22);
+        detailTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        detailTitle.setTextColor(INK);
+        detailTitle.setPadding(dp(16), dp(2), dp(16), dp(12));
+        detailScreen.addView(detailTitle);
+
+        detailCard = new LinearLayout(this);
+        detailCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(dp(10));
+        detailCard.setBackground(cardBg);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.setMargins(dp(16), 0, dp(16), 0);
+        detailScreen.addView(detailCard, cardParams);
+
+        detailTimeline = new LinearLayout(this);
+        detailTimeline.setOrientation(LinearLayout.VERTICAL);
+        detailTimeline.setPadding(dp(16), dp(8), dp(16), dp(8));
+        detailTimelineScroll = new ScrollView(this);
+        detailTimelineScroll.addView(detailTimeline);
+        LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        tsp.topMargin = dp(8);
+        detailScreen.addView(detailTimelineScroll, tsp);
+
+        // 빈 상태 표시는 renderDetailTimeline이 타임라인 컨테이너 안에 넣는다.
+        detailEmpty = new TextView(this);
+        detailEmpty.setText("실행 기록 없음");
+        detailEmpty.setTextSize(13);
+        detailEmpty.setTextColor(GRAY);
+        detailEmpty.setGravity(Gravity.CENTER);
+        detailEmpty.setPadding(0, dp(24), 0, 0);
+        detailEmpty.setVisibility(View.GONE);
+
+        LinearLayout playWrap = new LinearLayout(this);
+        playWrap.setGravity(Gravity.CENTER);
+        playWrap.setPadding(0, dp(10), 0, dp(14));
+        detailPlay = new GlyphView(this, GlyphView.PLAY);
+        detailPlay.setOnClickListener(v -> playDetail());
+        playWrap.addView(detailPlay, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        detailScreen.addView(playWrap);
+    }
+
+    private void buildRunScreen() {
+        runScreen = new LinearLayout(this);
+        runScreen.setOrientation(LinearLayout.VERTICAL);
+        runScreen.setBackgroundColor(Color.WHITE);
+        runScreen.setVisibility(View.GONE);
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(8), 0, dp(8), 0);
+        runBackBtn = textBtn("‹ 홈", 14, BLUE, v -> showScreen(SCREEN_HOME));
+        runBackBtn.setPadding(dp(8), dp(10), dp(12), dp(10));
+        topBar.addView(runBackBtn);
+        runTitle = new TextView(this);
+        runTitle.setTextSize(15);
+        runTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        runTitle.setTextColor(INK);
+        runTitle.setSingleLine(true);
+        runTitle.setEllipsize(TextUtils.TruncateAt.END);
+        topBar.addView(runTitle, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        runDetailBtn = textBtn("상세", 14, BLUE, v -> openDetailForCurrent());
+        runDetailBtn.setPadding(dp(12), dp(10), dp(8), dp(10));
+        topBar.addView(runDetailBtn);
+        // partner.addAccessoryButton 이 붙는 자리. 평소에는 숨겨 둔다.
+        accessoryBtn = textBtn("", 14, BLUE, v -> {
+            if (router != null && !accessoryId.isEmpty()) {
+                router.fireNavigationAccessory(accessoryId);
+            }
+        });
+        accessoryBtn.setPadding(dp(12), dp(10), dp(8), dp(10));
+        accessoryBtn.setVisibility(View.GONE);
+        topBar.addView(accessoryBtn);
+        runScreen.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        progressLine = new ProgressLine(this);
+        runScreen.addView(progressLine, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+
+        webView = new WebView(this);
+        runScreen.addView(webView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(Color.WHITE);
+        panel.addView(hairline(HAIR));
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(10), dp(16), dp(10));
+        runCaption = new TextView(this);
+        runCaption.setTextSize(12);
+        runCaption.setTextColor(GRAY);
+        header.addView(runCaption, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        runToggle = textBtn("펼치기", 12, BLUE, v -> toggleTimeline());
+        header.addView(runToggle);
+        panel.addView(header);
+
+        runTimeline = new LinearLayout(this);
+        runTimeline.setOrientation(LinearLayout.VERTICAL);
+        runTimeline.setPadding(dp(16), dp(2), dp(16), dp(12));
+        runTimelineScroll = new ScrollView(this);
+        runTimelineScroll.addView(runTimeline);
+        panel.addView(runTimelineScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
+        runScreen.addView(panel);
+    }
+
+    // ------------------------------------------------------------- 화면 전환
+
+    private void showScreen(int target) {
+        screen = target;
+        homeScreen.setVisibility(target == SCREEN_HOME ? View.VISIBLE : View.GONE);
+        detailScreen.setVisibility(target == SCREEN_DETAIL ? View.VISIBLE : View.GONE);
+        runScreen.setVisibility(target == SCREEN_RUN ? View.VISIBLE : View.GONE);
+        if (target == SCREEN_HOME) refreshHome();
+        if (target == SCREEN_RUN) renderRunTimeline();
+    }
+
+    private void refreshHome() {
+        catalogEntries = AppCatalog.scan(this);
+        updateInfo();
+        tilesContainer.removeAllViews();
+        java.util.List<AppCatalog.Entry> tiles = new java.util.ArrayList<>(catalogEntries);
+        AppCatalog.Entry probe = new AppCatalog.Entry("__probe", "환경 프로브");
+        probe.gradTop = Color.rgb(164, 174, 192);
+        probe.gradBottom = Color.rgb(216, 222, 233);
+        probe.darkText = true;
+        tiles.add(probe);
+        for (int i = 0; i < tiles.size(); i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rp.topMargin = dp(12);
+            row.addView(buildTile(tiles.get(i)), new LinearLayout.LayoutParams(
+                    0, dp(148), 1f));
+            if (i + 1 < tiles.size()) {
+                View spacer = new View(this);
+                row.addView(spacer, new LinearLayout.LayoutParams(
+                        dp(12), ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(buildTile(tiles.get(i + 1)), new LinearLayout.LayoutParams(
+                        0, dp(148), 1f));
+            }
+            tilesContainer.addView(row, rp);
+        }
+    }
+
+    private View buildTile(AppCatalog.Entry e) {
+        FrameLayout tile = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{e.gradTop, e.gradBottom});
+        bg.setCornerRadius(dp(18));
+        tile.setBackground(bg);
+        int fg = e.darkText ? INK : Color.WHITE;
+
+        if (e.icon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(roundedBitmap(e.icon, dp(96), dp(22)));
+            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(48), dp(48));
+            ip.gravity = Gravity.TOP | Gravity.START;
+            ip.setMargins(dp(12), dp(12), 0, 0);
+            tile.addView(iv, ip);
+        } else if ("__probe".equals(e.appName)) {
+            GlyphView gv = new GlyphView(this, GlyphView.SEARCH);
+            gv.setFgColor(INK);
+            FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(dp(48), dp(48));
+            gp.gravity = Gravity.TOP | Gravity.START;
+            gp.setMargins(dp(12), dp(12), 0, 0);
+            tile.addView(gv, gp);
+        } else {
+            TextView letter = new TextView(this);
+            letter.setText(e.displayName.substring(0, 1));
+            letter.setTextSize(20);
+            letter.setTypeface(Typeface.DEFAULT_BOLD);
+            letter.setTextColor(fg);
+            letter.setGravity(Gravity.CENTER);
+            GradientDrawable lb = new GradientDrawable();
+            lb.setColor(Color.argb(70, 255, 255, 255));
+            lb.setCornerRadius(dp(11));
+            letter.setBackground(lb);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(48), dp(48));
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.setMargins(dp(12), dp(12), 0, 0);
+            tile.addView(letter, lp);
+        }
+
+        TextView name = new TextView(this);
+        name.setText(e.displayName);
+        name.setTextSize(16);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextColor(fg);
+        FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.gravity = Gravity.BOTTOM | Gravity.START;
+        np.setMargins(dp(12), 0, dp(12), dp(12));
+        tile.addView(name, np);
+
+        GlyphView dots = new GlyphView(this, GlyphView.DOTS);
+        dots.setFgColor(fg);
+        FrameLayout.LayoutParams dp2 = new FrameLayout.LayoutParams(dp(28), dp(28));
+        dp2.gravity = Gravity.TOP | Gravity.END;
+        dp2.setMargins(0, dp(10), dp(10), 0);
+        tile.addView(dots, dp2);
+        dots.setOnClickListener(v -> {
+            if ("__probe".equals(e.appName)) openProbeDetail();
+            else openDetail(e);
+        });
+
+        tile.setOnClickListener(v -> {
+            if ("__probe".equals(e.appName)) {
+                loadProbe();
+            } else if (e.hasBundle()) {
+                runEntry(e);
+            } else {
+                // 실행할 번들이 없는 타일은 상세로 폴백한다 (정본 §2.1).
+                openDetail(e);
+            }
+        });
+        return tile;
+    }
+
+    private Bitmap roundedBitmap(Bitmap src, int sizePx, int radPx) {
+        Bitmap out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Path p = new Path();
+        p.addRoundRect(new RectF(0, 0, sizePx, sizePx), radPx, radPx, Path.Direction.CW);
+        c.clipPath(p);
+        float scale = Math.max((float) sizePx / src.getWidth(),
+                (float) sizePx / src.getHeight());
+        Matrix m = new Matrix();
+        m.postScale(scale, scale);
+        m.postTranslate((sizePx - src.getWidth() * scale) / 2f,
+                (sizePx - src.getHeight() * scale) / 2f);
+        c.drawBitmap(src, m, new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+        return out;
+    }
+
+    // ------------------------------------------------------------- 상세 화면
+
+    private void fillCard(String[][] rows) {
+        detailCard.removeAllViews();
+        for (int i = 0; i < rows.length; i++) {
+            if (i > 0) {
+                View h = hairline(CARD_HAIR);
+                LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+                hp.setMargins(dp(16), 0, 0, 0);
+                detailCard.addView(h, hp);
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16), dp(13), dp(16), dp(13));
+            TextView label = new TextView(this);
+            label.setText(rows[i][0]);
+            label.setTextSize(14);
+            label.setTextColor(GRAY);
+            row.addView(label);
+            TextView value = new TextView(this);
+            value.setText(rows[i][1]);
+            value.setTextSize(14);
+            value.setTextColor(INK);
+            value.setGravity(Gravity.END);
+            row.addView(value, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            detailCard.addView(row);
+        }
+    }
+
+    private String fmtTime(long ts) {
+        if (ts <= 0) return "없음";
+        return new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(ts));
+    }
+
+    private void openDetail(AppCatalog.Entry e) {
+        detailEntry = e;
+        detailIsProbe = false;
+        detailTitle.setText(e.displayName);
+        fillCard(new String[][]{
+                {"앱 이름", e.displayName},
+                {"번들 버전", e.deploymentId.isEmpty() ? "없음" : e.deploymentId},
+                {"SDK 버전", e.sdkVersion.isEmpty() ? "없음" : e.sdkVersion},
+                {"마지막 실행", fmtTime(runHistory.lastRun(e.appName))},
+        });
+        renderDetailTimeline();
+        showScreen(SCREEN_DETAIL);
+    }
+
+    private void openProbeDetail() {
+        detailEntry = null;
+        detailIsProbe = true;
+        detailTitle.setText("환경 프로브");
+        fillCard(new String[][]{
+                {"이름", "환경 프로브"},
+                {"종류", "내장 페이지"},
+                {"마지막 실행", fmtTime(runHistory.lastRun("__probe"))},
+        });
+        renderDetailTimeline();
+        showScreen(SCREEN_DETAIL);
+    }
+
+    private void openDetailForCurrent() {
+        if (sessionKind == SESSION_APP && currentEntry != null) {
+            openDetail(currentEntry);
+        } else if (sessionKind == SESSION_PROBE) {
+            openProbeDetail();
+        }
+    }
+
+    private boolean detailIsLive() {
+        if (detailIsProbe) return sessionKind == SESSION_PROBE;
+        return detailEntry != null && detailEntry.appName.equals(sessionKey)
+                && sessionKind == SESSION_APP;
+    }
+
+    private void renderDetailTimeline() {
+        List<TimelineModel.Row> rows;
+        if (detailIsLive()) {
+            rows = timeline.snapshotRows();
+        } else {
+            String key = detailIsProbe ? "__probe"
+                    : (detailEntry != null ? detailEntry.appName : "");
+            long from = runHistory.lastRun(key);
+            if (from <= 0) {
+                rows = new java.util.ArrayList<>();
+            } else {
+                rows = TimelineModel.fromLines(bridgeLog.snapshot(), from - 1000)
+                        .snapshotRows();
+            }
+        }
+        renderTimelineInto(detailTimeline, rows);
+        detailEmpty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+        if (rows.isEmpty()) {
+            if (detailTimeline.indexOfChild(detailEmpty) < 0) {
+                detailTimeline.addView(detailEmpty);
+            }
+        }
+        detailTimelineScroll.post(() ->
+                detailTimelineScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void playDetail() {
+        if (detailIsProbe) {
+            loadProbe();
+        } else if (detailEntry != null && detailEntry.hasBundle()) {
+            runEntry(detailEntry);
+        } else {
+            pickAitFile();
+        }
+    }
+
+    // ------------------------------------------------------------- 실행 화면
+
+    private void toggleTimeline() {
+        timelineExpanded = !timelineExpanded;
+        runToggle.setText(timelineExpanded ? "접기" : "펼치기");
+        ViewGroup.LayoutParams lp = runTimelineScroll.getLayoutParams();
+        lp.height = dp(timelineExpanded ? 320 : 156);
+        runTimelineScroll.setLayoutParams(lp);
+        runTimelineScroll.post(() -> runTimelineScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void renderRunTimeline() {
+        renderTimelineInto(runTimeline, timeline.snapshotRows());
+        runCaption.setText("응답 완료 " + timeline.doneCount()
+                + " / 전체 " + timeline.totalCount());
+        runTimelineScroll.post(() -> runTimelineScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void renderTimelineInto(LinearLayout container, List<TimelineModel.Row> rows) {
+        container.removeAllViews();
+        // 상세 화면의 빈 상태 표시는 컨테이너 밖에서 관리하므로 여기서 지우지 않는다.
+        for (int i = 0; i < rows.size(); i++) {
+            TimelineModel.Row r = rows.get(i);
+            LinearLayout rowLayout = new LinearLayout(this);
+            rowLayout.setOrientation(LinearLayout.HORIZONTAL);
+            rowLayout.setGravity(Gravity.CENTER_VERTICAL);
+            NodeView node = new NodeView(this);
+            node.setNode(r.state, i == 0, i == rows.size() - 1);
+            rowLayout.addView(node, new LinearLayout.LayoutParams(dp(28), dp(52)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(10), 0, 0, 0);
+            TextView title = new TextView(this);
+            title.setText(r.title);
+            title.setTextSize(13);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setTextColor(INK);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(title);
+            if (!r.detail.isEmpty()) {
+                TextView detail = new TextView(this);
+                detail.setText(r.detail);
+                detail.setTextSize(11);
+                detail.setTextColor(GRAY);
+                detail.setSingleLine(true);
+                detail.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(detail);
+            }
+            rowLayout.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            container.addView(rowLayout, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        }
+    }
+
+    // ------------------------------------------------------------- 세션 시작
+
+    private AppCatalog.Entry findEntry(String appName) {
+        if (catalogEntries == null) catalogEntries = AppCatalog.scan(this);
+        for (AppCatalog.Entry e : catalogEntries) {
+            if (e.appName.equals(appName)) return e;
+        }
+        return null;
+    }
+
+    /** 번들을 열기 직전, 세션·기록·타임라인을 먼저 연다. */
+    private void openBundle(BundleLoader.BundleInfo info) {
+        String key = info.appName.isEmpty() ? "__unknown" : info.appName;
+        sessionKey = key;
+        sessionKind = SESSION_APP;
+        currentEntry = findEntry(key);
+        runLabel = currentEntry != null ? currentEntry.displayName
+                : (info.appName.isEmpty() ? "번들" : info.appName);
+        runHistory.record(key);
+        timeline.begin("번들 로드",
+                info.appName + (info.sdkVersion.isEmpty() ? "" : " · SDK " + info.sdkVersion));
+        applyBundle(info);
+        showScreen(SCREEN_RUN);
+        updateInfo();
+    }
+
+    private void runEntry(AppCatalog.Entry e) {
+        new Thread(() -> {
+            try {
+                BundleLoader.BundleInfo info = e.dirFile != null
+                        ? bundleLoader.loadFromDir(e.dirFile)
+                        : bundleLoader.loadFromAitFile(e.aitFile);
+                runOnUiThread(() -> openBundle(info));
+            } catch (Exception ex) {
+                runOnUiThread(() -> toast("번들을 열지 못했어요: " + ex.getMessage()));
+            }
+        }, "shell-tile-run").start();
+    }
+
+    private void pickAitFile() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "application/zip", "application/octet-stream"});
+        startActivityForResult(pick, REQ_PICK_AIT);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void setupWebView() {
+        WebView.setWebContentsDebuggingEnabled(true);
+        WebSettings ws = webView.getSettings();
+        cachedUserAgent = ws.getUserAgentString();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(true);
+        // 다운로드 리스너를 달지 않는 것이 정본 재현이다 (KNOWHOW §9:
+        // 토스 웹뷰에서 <a download>+blob이 동작하지 않는 전제).
+        webView.addJavascriptInterface(new RNVInterface(), "ReactNativeWebView");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (urlMode) {
+                    // URL 직접 로드는 서버 주입을 못 쓰므로 시작 시점에 best-effort 주입.
+                    view.evaluateJavascript(bootstrapJs(), null);
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                bridgeLog.add("host", "page-finished", url);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, android.webkit.WebResourceRequest req,
+                                          android.webkit.WebResourceError err) {
+                if (req.isForMainFrame()) {
+                    bridgeLog.add("host", "page-error",
+                            String.valueOf(err.getDescription()) + " " + req.getUrl());
+                }
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage msg) {
+                bridgeLog.add("console", msg.messageLevel().name(),
+                        msg.message() + " @" + msg.sourceId() + ":" + msg.lineNumber());
+                return true;
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (progressLine != null) progressLine.setProgress(newProgress);
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                fileChooserCallback = callback;
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("*/*");
+                String[] types = params.getAcceptTypes();
+                if (types != null && types.length > 0) {
+                    pick.putExtra(Intent.EXTRA_MIME_TYPES, types);
+                }
+                startActivityForResult(pick, REQ_WEB_FILE);
+                return true;
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        Uri uri = (data != null) ? data.getData() : null;
+        if (requestCode == REQ_PICK_AIT) {
+            if (resultCode != RESULT_OK || uri == null) return;
+            new Thread(() -> {
+                try {
+                    BundleLoader.BundleInfo info = bundleLoader.loadFromAitUri(uri);
+                    runOnUiThread(() -> openBundle(info));
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("번들을 열지 못했어요: " + e.getMessage()));
+                }
+            }, "shell-bundle-load").start();
+        } else if (requestCode == REQ_WEB_FILE) {
+            if (fileChooserCallback != null) {
+                fileChooserCallback.onReceiveValue(
+                        resultCode == RESULT_OK && uri != null ? new Uri[]{uri} : null);
+                fileChooserCallback = null;
+            }
+        } else if (requestCode == REQ_ALBUM) {
+            BridgeRouter.AlbumPickCallback cb = albumPickCallback;
+            albumPickCallback = null;
+            if (cb == null) return;
+            if (resultCode != RESULT_OK || data == null) {
+                cb.onCancelled();
+                return;
+            }
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                    uris.add(data.getClipData().getItemAt(i).getUri());
+                }
+            } else if (uri != null) {
+                uris.add(uri);
+            }
+            if (uris.isEmpty()) cb.onCancelled();
+            else cb.onPicked(uris);
+        } else if (requestCode == REQ_CAMERA) {
+            BridgeRouter.CameraCallback cb = cameraCallback;
+            cameraCallback = null;
+            if (cb == null) return;
+            if (resultCode == RESULT_OK && cameraOutputUri != null) {
+                cb.onCaptured(cameraOutputUri);
+            } else {
+                cb.onCancelled();
+            }
+            cameraOutputUri = null;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM && permCallback != null) {
+            Runnable cb = permCallback;
+            permCallback = null;
+            cb.run();
+        }
+    }
+
+    // ------------------------------------------------------------- 번들 로드
+
+    private void applyBundle(BundleLoader.BundleInfo info) {
+        currentBundle = info;
+        urlMode = false;
+        server.setRoot(info.sourcesDir);
+        // 번들이 선언한 웹뷰 설정을 적용한다 (bundle.json config.webView).
+        if (info.mediaPlaybackRequiresUserAction != null) {
+            webView.getSettings().setMediaPlaybackRequiresUserGesture(
+                    info.mediaPlaybackRequiresUserAction);
+            bridgeLog.add("host", "webview-config",
+                    "mediaPlaybackRequiresUserGesture=" + info.mediaPlaybackRequiresUserAction);
+        }
+        if (!info.sdkVersion.isEmpty() && !info.sdkVersion.startsWith("3.")) {
+            toast("경고: SDK 버전이 3.x가 아니에요 (" + info.sdkVersion + ")");
+        }
+        bridgeLog.add("host", "bundle-loaded",
+                info.appName + " deploymentId=" + info.deploymentId + " sdk=" + info.sdkVersion);
+        webView.loadUrl(origin() + "/index.html");
+        updateInfo();
+    }
+
+    private String origin() {
+        return "http://127.0.0.1:" + serverPort;
+    }
+
+    private void loadHome() {
+        urlMode = false;
+        webView.loadUrl(origin() + "/__shell/home");
+    }
+
+    private void loadProbe() {
+        sessionKey = "__probe";
+        sessionKind = SESSION_PROBE;
+        currentEntry = null;
+        runLabel = "환경 프로브";
+        runHistory.record("__probe");
+        timeline.begin("프로브 열기", "환경 지문 수집");
+        urlMode = false;
+        bridgeLog.add("host", "probe-open", "");
+        webView.loadUrl(origin() + "/__shell/probe.html");
+        showScreen(SCREEN_RUN);
+        updateInfo();
+    }
+
+    private void showUrlDialog() {
+        EditText input = new EditText(this);
+        input.setHint("http://192.168.0.10:8000/ 같은 번들 URL");
+        new AlertDialog.Builder(this)
+                .setTitle("URL로 번들 열기")
+                .setView(input)
+                .setPositiveButton("열기", (d, w) -> {
+                    String url = input.getText().toString().trim();
+                    if (url.isEmpty()) return;
+                    sessionKey = "__url";
+                    sessionKind = SESSION_URL;
+                    currentEntry = null;
+                    runLabel = "URL 번들";
+                    timeline.begin("URL 로드", url);
+                    urlMode = true;
+                    currentBundle = null;
+                    server.setRoot(null);
+                    bridgeLog.add("host", "url-load", url);
+                    webView.loadUrl(url);
+                    showScreen(SCREEN_RUN);
+                    updateInfo();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    /** 인텐트로 무언가를 로드했으면 true. */
+    private boolean handleIntent(Intent intent) {
+        if (intent == null) return false;
+        Uri intentData = intent.getData();
+        if (intentData != null && "miniapp-test-shell".equals(intentData.getScheme())
+                && "oauth".equals(intentData.getHost())) {
+            String q = "code=" + Uri.encode(intentData.getQueryParameter("code") != null
+                    ? intentData.getQueryParameter("code") : "")
+                    + "&state=" + Uri.encode(intentData.getQueryParameter("state") != null
+                    ? intentData.getQueryParameter("state") : "")
+                    + "&error=" + Uri.encode(intentData.getQueryParameter("error") != null
+                    ? intentData.getQueryParameter("error") : "");
+            handleOauthCallbackQuery(q);
+            showScreen(SCREEN_HOME);
+            return true;
+        }
+        String autoload = intent.getStringExtra("autoload");
+        if ("probe".equals(autoload)) {
+            loadProbe();
+            return true;
+        }
+        String aitPath = intent.getStringExtra("aitPath");
+        if (aitPath != null) {
+            File f = new File(aitPath);
+            if (f.exists() && f.canRead()) {
+                try {
+                    openBundle(bundleLoader.loadFromAitFile(f));
+                } catch (Exception e) {
+                    bridgeLog.add("err", "bundle-load", aitPath + " " + e);
+                    toast("번들을 열지 못했어요: " + e.getMessage());
+                }
+                return true;
+            }
+            if (f.exists()) {
+                bridgeLog.add("err", "bundle-load",
+                        aitPath + " exists but not readable (storage permission)");
+                toast("번들 파일을 읽을 권한이 없어요: " + aitPath);
+                return true;
+            }
+            bridgeLog.add("err", "bundle-load", aitPath + " not found");
+        }
+        Uri data = intent.getData();
+        if (data != null && (Intent.ACTION_VIEW.equals(intent.getAction()))) {
+            String path = String.valueOf(data);
+            if (path.endsWith(".ait") || path.contains("content://")) {
+                new Thread(() -> {
+                    try {
+                        BundleLoader.BundleInfo info = bundleLoader.loadFromAitUri(data);
+                        runOnUiThread(() -> openBundle(info));
+                    } catch (Exception e) {
+                        runOnUiThread(() -> toast("번들을 열지 못했어요: " + e.getMessage()));
+                    }
+                }, "shell-bundle-intent").start();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void prepareProbeFile() {
+        File probe = new File(getFilesDir(), "env-probe.html");
+        try (InputStream is = getAssets().open("env-probe.html");
+             OutputStream os = new FileOutputStream(probe)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+        } catch (Exception e) {
+            bridgeLog.add("host", "probe-copy-failed", String.valueOf(e.getMessage()));
+        }
+    }
+
+    private void updateInfo() {
+        if (runTitle != null) {
+            runTitle.setText(runLabel.isEmpty() ? "미니앱 테스트 셸" : runLabel);
+        }
+        if (connLine != null) {
+            connLine.setText("셸 서버 · " + origin());
+        }
+        refreshConsoleLine();
+        if (runDetailBtn != null) {
+            runDetailBtn.setVisibility(sessionKind == SESSION_URL ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    // ------------------------------------------------------------- 로그 복사
+
+    private void copyLog() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("bridge-log", bridgeLog.allText()));
+            toast("브릿지 로그를 클립보드에 복사했어요");
+        }
+    }
+
+    // ------------------------------------------------- 콘솔 MCP OAuth
+
+    private void refreshConsoleLine() {
+        if (consoleLine == null || consoleAuth == null) return;
+        if (consoleAuth.isConnected()) {
+            JSONObject st = consoleAuth.statusJson();
+            String when = st.optLong("expiresAt", 0) > 0
+                    ? new SimpleDateFormat("MM-dd HH:mm", Locale.US)
+                    .format(new Date(st.optLong("expiresAt", 0))) : "";
+            consoleLine.setText("콘솔 MCP · 연결됨 (ait-console, 만료 " + when + ")");
+        } else {
+            consoleLine.setText("콘솔 MCP · 미연결");
+        }
+    }
+
+    private void onConsoleButton() {
+        if (consoleAuth.isConnected()) {
+            JSONObject st = consoleAuth.statusJson();
+            String body = "연결됨 · ait-console\n인가 시각: "
+                    + fmtTime(st.optLong("authorizedAt", 0))
+                    + "\n만료: " + fmtTime(st.optLong("expiresAt", 0))
+                    + "\n범위: 콘솔 MCP 도구 (업로드·테스트 푸시·검토 신청·지표)\n"
+                    + "최종 출시는 웹 콘솔 전용이라 여기서 하지 않아요.";
+            new AlertDialog.Builder(this)
+                    .setTitle("토스 콘솔 연결")
+                    .setMessage(body)
+                    .setPositiveButton("닫기", null)
+                    .setNegativeButton("연결 해제", (d, w) -> {
+                        consoleAuth.clear();
+                        refreshConsoleLine();
+                        toast("콘솔 연결을 해제했어요");
+                    })
+                    .show();
+        } else {
+            new Thread(() -> {
+                try {
+                    startConsoleAuthFlow();
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("인가를 시작하지 못했어요: " + e.getMessage()));
+                }
+            }, "shell-console-auth").start();
+        }
+    }
+
+    /**
+     * 인가 시작: PKCE를 만들고 앱 내 브라우저(Custom Tab)로 인가 화면을 연다.
+     * 리다이렉트는 루프백(제어 서버 /oauth/callback)이 기본이고, 프로필
+     * consoleRedirectMode=scheme이면 앱 스킴 콜백을 쓴다.
+     */
+    private JSONObject startConsoleAuthFlow() throws Exception {
+        String redirect = "scheme".equals(profile.consoleRedirectMode)
+                ? ConsoleAuth.SCHEME_REDIRECT : ConsoleAuth.LOOPBACK_REDIRECT;
+        String url = consoleAuth.beginAuth(redirect);
+        runOnUiThread(() -> openCustomTab(url));
+        JSONObject o = new JSONObject();
+        o.put("started", true);
+        o.put("authorizeUrl", url);
+        o.put("redirectUri", redirect);
+        return o;
+    }
+
+    /** Custom Tabs 프로토콜을 라이브러리 없이 직접 쓴다 (provider 패키지 + SESSION extra). */
+    private void openCustomTab(String url) {
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        try {
+            Intent serviceIntent = new Intent("android.support.customtabs.action.CustomTabsService");
+            java.util.List<android.content.pm.ResolveInfo> providers =
+                    getPackageManager().queryIntentServices(serviceIntent, 0);
+            if (providers != null && !providers.isEmpty()) {
+                String pkg = providers.get(0).serviceInfo.packageName;
+                view.setPackage(pkg);
+                android.os.Bundle sessionBundle = new android.os.Bundle();
+                sessionBundle.putBinder("android.support.customtabs.extra.SESSION",
+                        new android.os.Binder());
+                view.putExtras(sessionBundle);
+                view.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
+            }
+        } catch (Exception ignored) {
+            // Custom Tab 제공자가 없으면 기본 브라우저로 연다.
+        }
+        try {
+            startActivity(view);
+        } catch (Exception e) {
+            toast("브라우저를 열지 못했어요: " + e.getMessage());
+        }
+    }
+
+    /** 루프백·스킴 콜백 공용 처리. 결과 HTML(루프백용)을 돌려준다. */
+    private String handleOauthCallbackQuery(String query) {
+        java.util.Map<String, String> params = new java.util.HashMap<>();
+        if (query != null) {
+            for (String kv : query.split("&")) {
+                String[] p = kv.split("=", 2);
+                if (p.length == 2) {
+                    params.put(p[0], Uri.decode(p[1]));
+                }
+            }
+        }
+        try {
+            consoleAuth.handleCallback(params.get("code"), params.get("state"),
+                    params.get("error"));
+            bridgeLog.add("host", "console-auth", "connected");
+            runOnUiThread(() -> {
+                refreshConsoleLine();
+                toast("토스 콘솔에 연결됐어요");
+            });
+            return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
+                    + "<p>인가가 완료됐어요. 셸 앱으로 돌아가세요.</p></body></html>";
+        } catch (Exception e) {
+            bridgeLog.add("err", "console-auth", String.valueOf(e.getMessage()));
+            runOnUiThread(() -> toast("콘솔 인가 실패: " + e.getMessage()));
+            return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
+                    + "<p>인가가 실패했어요: " + escapeHtml(String.valueOf(e.getMessage()))
+                    + "</p></body></html>";
+        }
+    }
+
+    // ------------------------------------------------- BootstrapProvider
+
+    @Override
+    public String bootstrapJs() {
+        String appName = currentBundle != null ? currentBundle.appName : "";
+        String deploymentId = currentBundle != null ? currentBundle.deploymentId : "local";
+        String brandName = !profile.brandDisplayName.isEmpty()
+                ? profile.brandDisplayName : appName;
+        String brandColor = !profile.brandPrimaryColor.isEmpty()
+                ? profile.brandPrimaryColor
+                : (currentBundle != null && !currentBundle.primaryColor.isEmpty()
+                ? currentBundle.primaryColor : "#0071e3");
+        String schemeUri = "intoss-private://" + (appName.isEmpty() ? "shell" : appName);
+        try {
+            JSONObject globals = new JSONObject();
+            globals.put("deploymentId", deploymentId);
+            globals.put("brandDisplayName", brandName);
+            globals.put("brandIcon", "");
+            globals.put("brandPrimaryColor", brandColor);
+
+            JSONObject c = new JSONObject();
+            c.put("deploymentId", deploymentId);
+            c.put("deviceId", profile.deviceId);
+            c.put("groupId", profile.groupId);
+            c.put("operationalEnvironment", "sandbox");
+            c.put("tossAppVersion", profile.tossAppVersion);
+            c.put("locale", profile.locale);
+            c.put("platformOS", "android");
+            c.put("schemeUri", schemeUri);
+            c.put("isLoadFullScreenAdSupported", true);
+            c.put("isShowFullScreenAdSupported", true);
+            c.put("isOpenPDFViewerSupported", true);
+            c.put("isGetServerTimeSupported", true);
+            c.put("isRequestReviewSupported", true);
+            c.put("isFetchAlbumItemsSupported", true);
+            c.put("isGetConsentedUserDataSupported", true);
+            c.put("isGetDeclaredAgeRangeSupported", true);
+            c.put("isGetCachedStatusAppsInTossAdmobSupported", true);
+            c.put("isLoadAppsInTossAdmobSupported", true);
+            c.put("isShowAppsInTossAdmobSupported", true);
+            c.put("safeAreaInsets", safeAreaInsetsJson());
+            c.put("isRequestOneTimePurchaseSupported", false);
+            c.put("isRequestTossPayPaysBillingSupported", false);
+            c.put("appsInTossGlobals", globals);
+            return "window.__appsInTossConstants=" + c.toString() + ";\n" + ADS_SHIM_JS;
+        } catch (Exception e) {
+            return "/* bootstrap failed: " + e.getMessage() + " */";
+        }
+    }
+
+    @Override
+    public String homeHtml() {
+        String bundleLine = currentBundle != null
+                ? ("<p>로드된 번들: <b>" + escapeHtml(currentBundle.appName) + "</b>"
+                + " · deploymentId " + escapeHtml(currentBundle.deploymentId)
+                + " · SDK " + escapeHtml(currentBundle.sdkVersion) + "</p>"
+                + "<p><a href=\"/index.html\">번들 열기</a></p>")
+                : "<p>로드된 번들이 없어요. 셸 상단의 번들(.ait) 버튼으로 열어 주세요.</p>";
+        return "<!doctype html><html><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>미니앱 테스트 셸</title></head>"
+                + "<body style=\"font-family:sans-serif;padding:20px;line-height:1.6\">"
+                + "<h2>미니앱 테스트 셸</h2>"
+                + bundleLine
+                + "<p><a href=\"/__shell/probe.html\">환경 지문 프로브 열기</a></p>"
+                + "<p style=\"color:#666;font-size:13px\">이 셸은 토스 앱의 웹뷰 환경을 재현하는 "
+                + "디버깅 도구예요. 콘솔 테스트 푸시 수신은 대신할 수 없어요.</p>"
+                + "</body></html>";
+    }
+
+    private static String escapeHtml(String s) {
+        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    // ------------------------------------------------------- BridgeRouter.Host
+
+    @Override
+    public void emitToPage(String bridgeId, String eventName, String dataJson, boolean throwOccurred) {
+        String js = "(function(){try{"
+                + "var map=window.nativeEmitterMap||{};"
+                + "var e=map[" + JSONObject.quote(bridgeId) + "]||window.nativeEmitter;"
+                + "if(e&&typeof e.emit==='function'){e.emit(" + JSONObject.quote(eventName)
+                + "," + (dataJson == null ? "null" : dataJson)
+                + "," + (throwOccurred ? "true" : "false") + ");}"
+                + "}catch(err){}})();";
+        runOnUiThread(() -> webView.evaluateJavascript(js, null));
+    }
+
+    @Override
+    public void showSharePanel(String message) {
+        runOnUiThread(() -> {
+            TextView tv = new TextView(this);
+            tv.setText(message + "\n\n(셸 목업 공유 시트 — 실제로 전송되지 않아요)");
+            tv.setPadding(48, 32, 48, 8);
+            tv.setTextSize(15);
+            new AlertDialog.Builder(this)
+                    .setTitle("공유하기")
+                    .setView(tv)
+                    .setPositiveButton("닫기", null)
+                    .show();
+        });
+    }
+
+    @Override
+    public void showFakeAd(String adGroupId, Runnable onClosed) {
+        runOnUiThread(() -> {
+            if (fakeAdDialog != null && fakeAdDialog.isShowing()) return;
+            TextView tv = new TextView(this);
+            tv.setText("셸 목업 전면 광고\n\nadGroupId: " + adGroupId
+                    + "\n(실송출이 아니에요. 잠시 뒤 자동으로 닫혀요)");
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextColor(Color.WHITE);
+            tv.setTextSize(17);
+            tv.setBackgroundColor(Color.rgb(24, 28, 36));
+            AlertDialog.Builder b = new AlertDialog.Builder(this);
+            b.setView(tv);
+            b.setCancelable(true);
+            fakeAdDialog = b.create();
+            fakeAdDialog.setOnDismissListener(d -> onClosed.run());
+            fakeAdDialog.show();
+            if (fakeAdDialog.getWindow() != null) {
+                fakeAdDialog.getWindow().setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+            }
+        });
+    }
+
+    @Override
+    public void dismissFakeAd() {
+        runOnUiThread(() -> {
+            if (fakeAdDialog != null && fakeAdDialog.isShowing()) fakeAdDialog.dismiss();
+        });
+    }
+
+    @Override
+    public void closeMiniappView() {
+        runOnUiThread(() -> {
+            bridgeLog.add("host", "closeView", "미니앱 뷰를 닫고 셸 홈으로 돌아가요");
+            loadHome();
+            showScreen(SCREEN_HOME);
+            toast("closeView — 셸 홈으로 돌아왔어요");
+        });
+    }
+
+    @Override
+    public void toast(String msg) {
+        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+    }
+
+    // ------------------------------------------------- BridgeRouter.Host (2단계)
+
+    @Override
+    public void openExternalUrl(String url) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception e) {
+                toast("URL을 열지 못했어요: " + e.getMessage());
+            }
+        });
+    }
+
+    @Override
+    public void showMockPanel(String title, String body, Runnable onClose) {
+        runOnUiThread(() -> {
+            TextView tv = new TextView(this);
+            tv.setText(body);
+            tv.setPadding(48, 32, 48, 8);
+            tv.setTextSize(15);
+            AlertDialog d = new AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setView(tv)
+                    .setPositiveButton("닫기", null)
+                    .create();
+            if (onClose != null) d.setOnDismissListener(x -> onClose.run());
+            d.show();
+        });
+    }
+
+    @Override
+    public void openPdfMock(String fileName, Runnable onClose) {
+        showMockPanel("PDF 뷰어", fileName + "\n\n(셸 목업 PDF 뷰어예요)", onClose);
+    }
+
+    @Override
+    public void pickAlbumItems(boolean allowVideo, BridgeRouter.AlbumPickCallback cb) {
+        runOnUiThread(() -> {
+            albumPickCallback = cb;
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType(allowVideo ? "*/*" : "image/*");
+            if (allowVideo) {
+                pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+            }
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(pick, REQ_ALBUM);
+            } catch (Exception e) {
+                albumPickCallback = null;
+                cb.onCancelled();
+            }
+        });
+    }
+
+    @Override
+    public void captureCamera(BridgeRouter.CameraCallback cb) {
+        runOnUiThread(() -> {
+            try {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                        "shell-camera-" + System.currentTimeMillis() + ".jpg");
+                v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                cameraOutputUri = getContentResolver().insert(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                if (cameraOutputUri == null) {
+                    cb.onCancelled();
+                    return;
+                }
+                cameraCallback = cb;
+                Intent shot = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                shot.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraOutputUri);
+                startActivityForResult(shot, REQ_CAMERA);
+            } catch (Exception e) {
+                cameraCallback = null;
+                cb.onCancelled();
+            }
+        });
+    }
+
+    @Override
+    public void requestRuntimePermissions(String[] perms, Runnable onDone) {
+        runOnUiThread(() -> {
+            permCallback = onDone;
+            requestPermissions(perms, REQ_PERM);
+        });
+    }
+
+    @Override
+    public void openAppSettings() {
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
+    public void applyNavOptions(JSONObject options) {
+        runOnUiThread(() -> {
+            if (options.has("withBackButton") && runBackBtn != null) {
+                runBackBtn.setVisibility(options.optBoolean("withBackButton", true)
+                        ? View.VISIBLE : View.GONE);
+            }
+            if (options.has("withTitle") && runTitle != null) {
+                runTitle.setVisibility(options.optBoolean("withTitle", true)
+                        ? View.VISIBLE : View.GONE);
+            }
+            // 배경색·테마는 상단 바 컨테이너에 반영한다.
+            View bar = runTitle != null ? (View) runTitle.getParent() : null;
+            if (bar != null && options.has("backgroundColor")
+                    && !options.isNull("backgroundColor")) {
+                try {
+                    bar.setBackgroundColor(Color.parseColor(
+                            options.optString("backgroundColor", "#FFFFFF")));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    @Override
+    public void setAccessoryButton(String id, String title) {
+        runOnUiThread(() -> {
+            if (accessoryBtn == null) return;
+            if (id == null) {
+                accessoryId = "";
+                accessoryBtn.setVisibility(View.GONE);
+            } else {
+                accessoryId = id;
+                accessoryBtn.setText(title != null && !title.isEmpty() ? title : id);
+                accessoryBtn.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    @Override
+    public void setAwake(boolean enabled) {
+        runOnUiThread(() -> {
+            if (enabled) {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
+    }
+
+    @Override
+    public void setSecure(boolean enabled) {
+        runOnUiThread(() -> {
+            if (enabled) {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            } else {
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            }
+        });
+    }
+
+    @Override
+    public void setOrientation(String orientation) {
+        runOnUiThread(() -> {
+            if ("landscape".equals(orientation)) {
+                setRequestedOrientation(
+                        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            } else if ("portrait".equals(orientation)) {
+                setRequestedOrientation(
+                        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            }
+        });
+    }
+
+    @Override
+    public void evaluatePageJs(String js) {
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    @Override
+    public JSONObject safeAreaInsetsJson() {
+        // 리소스 디멘션 기반 실측 근사 (상태바·내비게이션 바 높이, dp).
+        JSONObject o = new JSONObject();
+        try {
+            float d = getResources().getDisplayMetrics().density;
+            int statusId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            int navId = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+            int top = statusId > 0 ? Math.round(getResources().getDimensionPixelSize(statusId) / d) : 0;
+            int bottom = navId > 0 ? Math.round(getResources().getDimensionPixelSize(navId) / d) : 0;
+            o.put("top", top);
+            o.put("left", 0);
+            o.put("right", 0);
+            o.put("bottom", bottom);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    // ------------------------------------------------- 제어면 핸들러 (MCP·REST 공용)
+
+    private JSONObject controlStatus() throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("app", currentBundle != null ? currentBundle.appName : "");
+        o.put("deploymentId", currentBundle != null ? currentBundle.deploymentId : "");
+        o.put("sdkVersion", currentBundle != null ? currentBundle.sdkVersion : "");
+        o.put("bundleLoaded", currentBundle != null);
+        int calls = 0;
+        for (String line : bridgeLog.snapshot()) {
+            if (line.contains("\"dir\":\"in\"")) calls++;
+        }
+        o.put("bridgeCalls", calls);
+        o.put("serverPort", serverPort);
+        o.put("controlPort", ControlServer.PORT);
+        return o;
+    }
+
+    /** UI 스레드에서 번들을 열고 결과를 기다린다 (제어 서버 스레드에서 호출됨). */
+    private JSONObject controlPushBundle(byte[] bytes, String fileName) throws Exception {
+        File incoming = new File(getFilesDir(), "bundles/pushed.ait");
+        if (incoming.getParentFile() != null) incoming.getParentFile().mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(incoming)) {
+            fos.write(bytes);
+        }
+        final BundleLoader.BundleInfo[] result = new BundleLoader.BundleInfo[1];
+        final Exception[] failure = new Exception[1];
+        CountDownLatch latch = new CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                BundleLoader.BundleInfo info = bundleLoader.loadFromAitFile(incoming);
+                openBundle(info);
+                result[0] = info;
+            } catch (Exception e) {
+                failure[0] = e;
+            } finally {
+                latch.countDown();
+            }
+        });
+        if (!latch.await(30, TimeUnit.SECONDS)) throw new Exception("bundle load timeout");
+        if (failure[0] != null) throw failure[0];
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("appName", result[0].appName);
+        o.put("deploymentId", result[0].deploymentId);
+        o.put("sdkVersion", result[0].sdkVersion);
+        return o;
+    }
+
+    private JSONObject controlRunBundle(String path) throws Exception {
+        final Exception[] failure = new Exception[1];
+        CountDownLatch latch = new CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                if (path != null && !path.isEmpty()) {
+                    openBundle(bundleLoader.loadFromAitFile(new File(path)));
+                } else {
+                    File root = bundleLoader.lastBundleRoot();
+                    if (root == null) throw new Exception("no bundle loaded yet");
+                    openBundle(bundleLoader.loadFromDir(root));
+                }
+            } catch (Exception e) {
+                failure[0] = e;
+            } finally {
+                latch.countDown();
+            }
+        });
+        if (!latch.await(30, TimeUnit.SECONDS)) throw new Exception("bundle run timeout");
+        if (failure[0] != null) throw failure[0];
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        return o;
+    }
+
+    private JSONObject controlProbeDump() throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("model", Build.MODEL);
+        o.put("manufacturer", Build.MANUFACTURER);
+        o.put("androidVersion", Build.VERSION.RELEASE);
+        o.put("sdkInt", Build.VERSION.SDK_INT);
+        android.content.pm.PackageInfo wv = null;
+        try {
+            wv = WebView.getCurrentWebViewPackage();
+        } catch (Exception ignored) {
+        }
+        o.put("webViewPackage", wv != null ? wv.packageName : "");
+        o.put("webViewVersion", wv != null ? wv.versionName : "");
+        o.put("userAgent", cachedUserAgent);
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        o.put("screenWidthPx", dm.widthPixels);
+        o.put("screenHeightPx", dm.heightPixels);
+        o.put("density", dm.density);
+        o.put("safeAreaInsets", safeAreaInsetsJson());
+        o.put("locale", profile.locale);
+        o.put("tossAppVersion", profile.tossAppVersion);
+        return o;
+    }
+
+    private JSONObject controlRunCases(JSONArray caseIds) throws Exception {
+        List<String> ids = new ArrayList<>();
+        if (caseIds != null && caseIds.length() > 0) {
+            for (int i = 0; i < caseIds.length(); i++) ids.add(caseIds.optString(i, ""));
+        } else {
+            ids.add("probe");
+            ids.add("storage-roundtrip");
+            ids.add("clipboard-roundtrip");
+            ids.add("network-status");
+        }
+        JSONArray cases = new JSONArray();
+        DeviceBridge device = router.device();
+        for (String id : ids) {
+            JSONObject c = new JSONObject();
+            c.put("id", id);
+            try {
+                switch (id) {
+                    case "probe": {
+                        JSONObject dump = controlProbeDump();
+                        boolean ok = !dump.optString("webViewVersion", "").isEmpty();
+                        c.put("pass", ok);
+                        c.put("detail", "webView " + dump.optString("webViewVersion", "?")
+                                + " / Android " + dump.optString("androidVersion", "?"));
+                        break;
+                    }
+                    case "storage-roundtrip": {
+                        String key = "__shell_selftest__";
+                        device.storageSet(key, "roundtrip");
+                        String back = device.storageGet(key);
+                        device.storageRemove(key);
+                        c.put("pass", "roundtrip".equals(back));
+                        c.put("detail", "set/get/remove " + (back == null ? "null" : back));
+                        break;
+                    }
+                    case "clipboard-roundtrip": {
+                        device.clipboardSet("shell-selftest");
+                        String back = device.clipboardGet();
+                        c.put("pass", "shell-selftest".equals(back));
+                        c.put("detail", "clipboard readback " + (back == null ? "null" : back));
+                        break;
+                    }
+                    case "network-status": {
+                        String s = device.networkStatus();
+                        c.put("pass", s != null && !s.isEmpty());
+                        c.put("detail", s);
+                        break;
+                    }
+                    default:
+                        c.put("pass", false);
+                        c.put("detail", "unknown case id");
+                        break;
+                }
+            } catch (Exception e) {
+                c.put("pass", false);
+                c.put("detail", String.valueOf(e.getMessage()));
+            }
+            cases.put(c);
+        }
+        JSONObject o = new JSONObject();
+        o.put("cases", cases);
+        return o;
+    }
+
+    // ------------------------------------------------------------- 기기 키
+
+    @Override
+    public void onBackPressed() {
+        if (screen == SCREEN_DETAIL) {
+            showScreen(SCREEN_HOME);
+            return;
+        }
+        if (screen == SCREEN_RUN) {
+            if (router != null && router.fireBackEvent()) return;
+            if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+                return;
+            }
+            showScreen(SCREEN_HOME);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (router != null) router.fireHomeEvent();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (server != null) server.stop();
+        if (controlServer != null) controlServer.stop();
+        super.onDestroy();
+    }
+
+    /** __appsInToss.ads 목업 — 호스트 표면 H4. 계약은 실제 토스 앱 실측 형태. */
+    private static final String ADS_SHIM_JS = """
+            window.__appsInToss = (function () {
+              var slots = {};
+              var seq = 0;
+              function log(method, detail) {
+                try {
+                  window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: "shell-ads", body: { method: method, detail: detail }
+                  }));
+                } catch (e) {}
+              }
+              function fire(opts, name, payload) {
+                var cbs = (opts && opts.callbacks) || {};
+                var fn = cbs[name] || (opts && opts[name]);
+                if (typeof fn === "function") { try { fn(payload); } catch (e) {} }
+              }
+              var ads = {
+                initialize: function (opts) {
+                  log("ads.initialize", { sdkVersion: opts && opts.sdkVersion });
+                  setTimeout(function () { fire(opts, "onInitialized", {}); }, 30);
+                },
+                attachBanner: function (adGroupId, el, opts) {
+                  var slotId = "shell-slot-" + (++seq);
+                  log("ads.attachBanner", { adGroupId: adGroupId, slotId: slotId });
+                  var box = document.createElement("div");
+                  box.setAttribute("data-shell-ad-slot", slotId);
+                  box.style.cssText = "display:flex;align-items:center;justify-content:center;"
+                    + "width:100%;height:50px;background:#eef3fb;color:#3366aa;"
+                    + "font-size:12px;border:1px dashed #99b3dd;box-sizing:border-box;";
+                  box.textContent = "셸 목업 배너 · " + adGroupId;
+                  if (el && el.appendChild) el.appendChild(box);
+                  slots[slotId] = box;
+                  setTimeout(function () {
+                    fire(opts, "onAdRendered", { slotId: slotId, adGroupId: adGroupId });
+                  }, 30);
+                  return { slotId: slotId, destroy: function () { ads.destroy(slotId); } };
+                },
+                attach: function (adGroupId, el, opts) {
+                  return ads.attachBanner(adGroupId, el, opts || {});
+                },
+                destroy: function (slotId) {
+                  log("ads.destroy", { slotId: slotId });
+                  var box = slots[slotId];
+                  if (box && box.parentNode) box.parentNode.removeChild(box);
+                  delete slots[slotId];
+                },
+                destroyAll: function () {
+                  log("ads.destroyAll", {});
+                  Object.keys(slots).forEach(function (k) { ads.destroy(k); });
+                }
+              };
+              ads.initialize.isSupported = function () { return true; };
+              return { ads: ads };
+            })();
+            """;
+}

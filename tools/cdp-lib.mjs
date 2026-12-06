@@ -1,0 +1,54 @@
+// 공용 CDP 헬퍼 — verify-device.mjs와 같은 연결 방식을 쓴다.
+import { execFileSync } from 'node:child_process';
+const ADB = 'adb';
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export function adb(serial, ...args) {
+  return execFileSync(ADB, ['-s', serial, ...args], { encoding: 'utf8', timeout: 30000 }).trim();
+}
+export async function connectCdp(serial, port, urlMatch) {
+  const pid = adb(serial, 'shell', 'pidof', 'dev.miniappshell');
+  adb(serial, 'forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`);
+  let targets = [];
+  for (let i = 0; i < 20; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      targets = await res.json();
+      if (targets.some((t) => t.type === 'page')) break;
+    } catch {}
+    await sleep(500);
+  }
+  const page = targets.find((t) => t.type === 'page' && (!urlMatch || (t.url || '').includes(urlMatch)))
+    || targets.find((t) => t.type === 'page');
+  if (!page) throw new Error('no page target: ' + JSON.stringify(targets.map(t => t.url)));
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let seq = 0;
+  const pending = new Map();
+  const events = [];
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+    else if (msg.method) events.push(msg);
+  };
+  const send = (method, params = {}) => new Promise((resolve) => {
+    const id = ++seq;
+    pending.set(id, resolve);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expr) => {
+    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.result?.exceptionDetails) {
+      throw new Error('eval failed: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300));
+    }
+    return r.result?.result?.value;
+  };
+  return { ws, send, evaluate, events, page };
+}
+export async function launchBundle(serial, aitPath) {
+  try { adb(serial, 'shell', 'input', 'keyevent', '224'); } catch {}
+  await sleep(500);
+  try { adb(serial, 'shell', 'am', 'force-stop', 'dev.miniappshell'); } catch {}
+  await sleep(400);
+  adb(serial, 'shell', 'am', 'start', '-n', 'dev.miniappshell/.MainActivity', '--es', 'aitPath', aitPath);
+  await sleep(3000);
+}
