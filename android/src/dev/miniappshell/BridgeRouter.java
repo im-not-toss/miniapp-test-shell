@@ -114,6 +114,7 @@ public class BridgeRouter {
     private final Profile profile;
     private final Host host;
     private final DeviceBridge device;
+    private final Telemetry telemetry;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, Subscription> subscriptions = new HashMap<>();
     private final AtomicInteger orderSeq = new AtomicInteger(0);
@@ -122,12 +123,14 @@ public class BridgeRouter {
     private final Map<String, JSONObject> completedOrders = new HashMap<>();
     private final Map<String, Boolean> admobLoaded = new HashMap<>();
 
-    public BridgeRouter(Context ctx, BridgeLog log, Profile profile, Host host) {
+    public BridgeRouter(Context ctx, BridgeLog log, Profile profile, Host host,
+                        Telemetry telemetry) {
         this.ctx = ctx;
         this.log = log;
         this.profile = profile;
         this.host = host;
         this.device = new DeviceBridge(ctx);
+        this.telemetry = telemetry;
     }
 
     public DeviceBridge device() {
@@ -154,6 +157,8 @@ public class BridgeRouter {
                 log.add("host", "getBridgeState", "bridgeId=" + msg.optString("bridgeId", ""));
             } else if ("shell-ads".equals(type)) {
                 JSONObject body = msg.optJSONObject("body");
+                String adsMethod = body != null ? body.optString("method", "ads") : "ads";
+                if (telemetry != null) telemetry.record(adsMethod, true);
                 log.add("in", body != null ? body.optString("method", "ads") : "ads",
                         body != null ? String.valueOf(body.opt("detail")) : "");
             } else {
@@ -174,6 +179,8 @@ public class BridgeRouter {
 
     private void respond(String bridgeId, String method, String eventId,
                          String dataJson, boolean throwOccurred) {
+        // 익명 지표: 메서드 이름과 성공/실패만 집계한다. 인자 값은 넣지 않는다.
+        if (telemetry != null) telemetry.record("bridge." + method, !throwOccurred);
         log.add(throwOccurred ? "err" : "out", method, dataJson == null ? "null" : dataJson);
         host.emitToPage(bridgeId, method + "-" + eventId,
                 dataJson == null ? "null" : dataJson, throwOccurred);

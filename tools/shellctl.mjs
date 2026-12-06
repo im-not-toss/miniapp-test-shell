@@ -6,7 +6,7 @@
 //   POST http://<device>:8977/mcp   (JSON-RPC, header `X-Shell-Token: <token>`)
 // Tools: push_bundle, run_bundle, get_status, get_bridge_log, get_probe_dump,
 //        run_test_cases, console_auth_start, console_auth_status,
-//        console_auth_clear, console_call.
+//        console_auth_clear, console_call, telemetry_status, telemetry_set_enabled.
 // This CLI maps subcommands onto those tools 1:1 and prints the tool result
 // JSON on stdout; exit code 0 = success, 1 = failure (error JSON on stderr).
 
@@ -41,6 +41,9 @@ Commands:
   console call <tool> [json-args]
                          Call an ait-console tool through the shell (upload, test push,
                          review request, metrics; final release is web-console only)
+  telemetry status       Anonymous usage-metrics state (enabled, endpoint, queued counts)
+  telemetry on           Enable anonymous usage metrics
+  telemetry off          Disable anonymous usage metrics (stops sending, clears the local queue)
   help, --help, -h       Show this help
 
 Connection options (all commands):
@@ -222,7 +225,7 @@ let rpcId = 0;
 async function callTool(conn, name, args = {}) {
   const init = await httpPost(conn, JSON.stringify({
     jsonrpc: '2.0', id: ++rpcId, method: 'initialize',
-    params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'shellctl', version: '0.2.0' } },
+    params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'shellctl', version: '0.3.0' } },
   }));
   if (init.status === 401) fail('unauthorized: control token rejected by the shell');
   if (init.status < 200 || init.status >= 300) fail(`MCP initialize failed: HTTP ${init.status}`);

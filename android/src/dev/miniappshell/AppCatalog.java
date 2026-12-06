@@ -19,10 +19,14 @@ import java.util.zip.ZipFile;
 
 /**
  * 홈 타일의 앱 카탈로그 — 단축어 문법 정본 §5 (자동화 규칙) 적용.
- * 타일 아이콘과 색은 사용자가 고르지 않는다: 번들 안에 실린 실제 앱
- * 아이콘(sources/icon*.png)에서 자동으로 뽑고, 번들이 없거나 아이콘이
- * 없으면 콘솔 등록 로고(assets/appicons), 그래도 없으면 brand 색 →
- * appName 해시 파스텔 순으로 폴백한다.
+ * 타일 아이콘과 색은 사용자가 고르지 않는다: 아이콘은 오직 번들 자체에서만
+ * 뽑는다(.ait 안 sources/icon*.png, 풀린 번들이면 sources 폴더의 icon*.png).
+ * 번들이 바뀌면 아이콘도 그 빌드의 것으로 따라 바뀌고, 새 번들에 아이콘이
+ * 없으면 이전 번들의 아이콘도 남지 않는다. 번들이 없거나 번들 안에 아이콘이
+ * 없으면 아이콘을 표시하지 않고 중립 플레이스홀더(첫 글자 타일)를 쓰며,
+ * 타일 색은 brand 색 → appName 해시 파스텔 순으로 정한다.
+ * 앱 외부에서 따로 등록한 아이콘(콘솔 로고 복사본 등)은 어떤 경우에도
+ * 쓰지 않는다.
  *
  * 번들 발견 경로 2곳:
  * - 내부 저장소 files/bundles/<deploymentId>/ (한 번이라도 연 번들)
@@ -75,7 +79,6 @@ public class AppCatalog {
             Entry e = new Entry(def[0], def[1]);
             fillFromInternal(ctx, e);
             fillFromExternal(ctx, e);
-            if (e.icon == null) e.icon = loadAssetIcon(ctx, e.appName);
             computeColors(e);
             out.add(e);
         }
@@ -102,7 +105,9 @@ public class AppCatalog {
                 applyMeta(e, o);
                 File sources = new File(kid, "sources");
                 File iconFile = findIconFile(sources.exists() ? sources : kid);
-                if (iconFile != null) e.icon = decodeFile(iconFile);
+                // 이긴 번들의 아이콘으로 교체한다. 없으면 null — 이전 번들의
+                // 아이콘이 남아 따라오는 일이 없게 한다.
+                e.icon = iconFile != null ? decodeFile(iconFile) : null;
             } catch (Exception ignored) {
             }
         }
@@ -135,9 +140,8 @@ public class AppCatalog {
                 e.dirFile = null;
                 applyMeta(e, o);
                 ZipEntry iconEntry = findIconEntry(zf);
-                if (iconEntry != null) {
-                    e.icon = decodeStream(zf.getInputStream(iconEntry));
-                }
+                // 이긴 번들의 아이콘으로 교체한다. 없으면 null.
+                e.icon = iconEntry != null ? decodeStream(zf.getInputStream(iconEntry)) : null;
                 return;
             } catch (Exception ignored) {
             }
@@ -171,18 +175,38 @@ public class AppCatalog {
         return files[0];
     }
 
+    /**
+     * .ait 안에서 아이콘 엔트리를 찾는다. 아이콘의 표준 위치는 sources/
+     * 바로 아래(번들이 sources 없이 풀리는 형태면 번들 루트)의 icon*.png
+     * 뿐이다. 하위 폴더의 동명 파일은 앱 아이콘이 아니므로 보지 않는다.
+     * 우선순위: sources/icon.png → sources/icon*.png → icon.png →
+     * icon*.png, 같은 등급 안에서는 이름순으로 결정적으로 고른다.
+     */
     private static ZipEntry findIconEntry(ZipFile zf) {
-        ZipEntry fallback = null;
+        ZipEntry exactSources = null, anySources = null, exactRoot = null, anyRoot = null;
         Enumeration<? extends ZipEntry> en = zf.entries();
         while (en.hasMoreElements()) {
             ZipEntry ze = en.nextElement();
-            String n = ze.getName().toLowerCase();
-            if (n.contains("/icon") && n.endsWith(".png")) {
-                if (n.endsWith("/icon.png")) return ze;
-                if (fallback == null) fallback = ze;
+            String lower = ze.getName().toLowerCase();
+            boolean inSources = lower.startsWith("sources/");
+            String file = inSources ? lower.substring("sources/".length()) : lower;
+            if (file.contains("/") || !file.startsWith("icon") || !file.endsWith(".png")) {
+                continue;
+            }
+            if (inSources) {
+                if (file.equals("icon.png")) exactSources = ze;
+                else if (anySources == null
+                        || ze.getName().compareTo(anySources.getName()) < 0) anySources = ze;
+            } else {
+                if (file.equals("icon.png")) exactRoot = ze;
+                else if (anyRoot == null
+                        || ze.getName().compareTo(anyRoot.getName()) < 0) anyRoot = ze;
             }
         }
-        return fallback;
+        if (exactSources != null) return exactSources;
+        if (anySources != null) return anySources;
+        if (exactRoot != null) return exactRoot;
+        return anyRoot;
     }
 
     // ------------------------------------------------------------ 아이콘·색
@@ -199,16 +223,6 @@ public class AppCatalog {
         opt.inSampleSize = 4;
         try (InputStream in = is) {
             return BitmapFactory.decodeStream(in, null, opt);
-        }
-    }
-
-    private static Bitmap loadAssetIcon(Context ctx, String appName) {
-        try (InputStream is = ctx.getAssets().open("appicons/" + appName + ".png")) {
-            BitmapFactory.Options opt = new BitmapFactory.Options();
-            opt.inSampleSize = 4;
-            return BitmapFactory.decodeStream(is, null, opt);
-        } catch (Exception e) {
-            return null;
         }
     }
 
