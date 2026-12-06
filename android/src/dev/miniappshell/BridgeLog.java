@@ -32,6 +32,13 @@ public class BridgeLog {
 
     private Listener listener;
 
+    /** 지금 기록되는 줄이 속한 세션의 앱 이름. 상세 화면이 앱별로 거를 때 쓴다. */
+    private volatile String currentApp = "";
+
+    public void setCurrentApp(String app) {
+        currentApp = app == null ? "" : app;
+    }
+
     public BridgeLog(Context ctx) {
         logFile = new File(ctx.getFilesDir(), "bridge-log.jsonl");
     }
@@ -46,6 +53,7 @@ public class BridgeLog {
         try {
             JSONObject o = new JSONObject();
             o.put("ts", fmt.format(new Date()));
+            o.put("app", currentApp);
             o.put("dir", dir);
             o.put("method", method);
             o.put("detail", detail == null ? "" : detail);

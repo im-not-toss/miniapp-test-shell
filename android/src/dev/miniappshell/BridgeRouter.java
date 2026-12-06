@@ -788,7 +788,8 @@ public class BridgeRouter {
                 break;
             }
             case "openGameCenterLeaderboard":
-                host.showMockPanel("게임센터 리더보드", "셸 목업 리더보드예요.", null);
+                host.showMockPanel("게임센터 리더보드", "셸 목업 리더보드예요.",
+                        this::fireGameInfoOverlayHidden);
                 respond(bridgeId, method, eventId, "null", false);
                 break;
             case "submitGameCenterLeaderBoardScore": {
@@ -977,7 +978,7 @@ public class BridgeRouter {
             case "gameInfoOverlayHidden":
             case "onVisibilityChangedByTransparentServiceWeb":
             case "navigationAccessoryEvent":
-                // 수동 발화 또는 접수만. 구독만 기록한다.
+                // 호스트 사건이 생길 때 발화한다 (아래 fire* 메서드들). 구독만 기록한다.
                 break;
             default:
                 log.add("host", "subscribe-accept-only", sub.method);
@@ -1024,6 +1025,33 @@ public class BridgeRouter {
         }
         if (fired) log.add("host", "homeEvent-fired", "");
         return fired;
+    }
+
+    /** 게임 정보 오버레이가 닫힘 — gameInfoOverlayHidden 구독으로 발화한다 (인자 없음). */
+    public void fireGameInfoOverlayHidden() {
+        for (Subscription sub : new HashMap<>(subscriptions).values()) {
+            if ("gameInfoOverlayHidden".equals(sub.method)) {
+                fireEvent(sub, new JSONObject());
+            }
+        }
+    }
+
+    /** 투명 서비스 웹 가시성 변화 — 페이로드는 boolean 그대로다. */
+    public void fireVisibilityChanged(boolean visible) {
+        for (Subscription sub : new HashMap<>(subscriptions).values()) {
+            if ("onVisibilityChangedByTransparentServiceWeb".equals(sub.method)) {
+                fireEventRaw(sub, visible ? "true" : "false");
+            }
+        }
+    }
+
+    /** 안전 영역 인셋이 실제로 바뀌었을 때 재발화한다. */
+    public void fireSafeAreaInsetsChanged() {
+        for (Subscription sub : new HashMap<>(subscriptions).values()) {
+            if ("safeAreaInsetsChange".equals(sub.method)) {
+                fireEvent(sub, host.safeAreaInsetsJson());
+            }
+        }
     }
 
     /** 액세서리 버튼 클릭 — tdsEvent navigationAccessoryEvent 구독으로 {id}를 발화한다. */
