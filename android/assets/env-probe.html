@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>환경 지문 프로브</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;font-family:monospace;}
+  #bar{position:sticky;top:0;background:#111;color:#fff;padding:8px;display:flex;gap:8px;flex-wrap:wrap;z-index:10;}
+  #bar button{font-size:15px;padding:10px 12px;}
+  #status{padding:8px;font-size:14px;background:#ffe;border-bottom:1px solid #ccc;}
+  pre{white-space:pre-wrap;word-break:break-all;font-size:12px;padding:8px;margin:0;}
+  /* safe-area 측정용: env() 값을 computed style로 읽기 위한 요소 */
+  #saProbe{position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;
+    padding-top:env(safe-area-inset-top);padding-right:env(safe-area-inset-right);
+    padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);}
+  #fontProbe{position:absolute;left:-9999px;top:0;visibility:hidden;font-size:100px;line-height:1;white-space:nowrap;}
+  #remProbe{position:absolute;left:-9999px;top:0;visibility:hidden;font-size:1rem;width:10rem;height:1rem;}
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="btnCopy">전체 JSON 복사</button>
+  <button id="btnDownload">다운로드 테스트(탭)</button>
+  <button id="btnFile">파일 선택 테스트(탭)</button>
+  <button id="btnRerun">미디어 재시도</button>
+</div>
+<div id="status">수집 중…</div>
+<pre id="out">{}</pre>
+<div id="saProbe"></div>
+<span id="fontProbe">MMMMMMMMMM</span>
+<div id="remProbe"></div>
+<input type="file" id="fileInput" style="display:none">
+<video id="vMuted" muted playsinline preload="auto" style="width:2px;height:2px;position:fixed;left:0;bottom:0;opacity:0.01"></video>
+<video id="vSound" playsinline preload="auto" style="width:2px;height:2px;position:fixed;left:4px;bottom:0;opacity:0.01"></video>
+
+<script>
+"use strict";
+/* 환경 지문 프로브 — 외부 전송 없음. 수집값을 화면 JSON으로만 출력한다. */
+var MP4 = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAACv1tZGF0AAACvAYF//+43EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTIgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTEwIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9YWJyIG1idHJlZT0xIGJpdHJhdGU9MjAgcmF0ZXRvbD0xLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAfZYiEADP//vWxfApq6eqKDOgyLcpbMhJjVa9uK2jcbQAAAApBmiRsQv/94daA3gIATGF2YzYyLjI4LjEwMgACoJUVSufXP11ri13cly7H0+n0vvjqqq2fKaYoqqkZZpiiq48cs00XHjx+WXLwAAAACEGeQniFfxVxATiK2sjKJSyUslHP6+3X/pX79cf28fz54/r7/z54Df62jGMRdAmWELPyBuLKOI1/Ia4TYS7/CFWGCComTxc88X0Y5eIaiijgAUDqiq753+z9+Pq3lw1Wrqwl13Om7MYzugDJ8AZ/cDJmAz+8IyZgM/uOAQoqhqqv0//b+P/X/2mtXdrzXr4poRlYD4I2eOQtbZXbCGyMdjYiW2LRsJZiQZ+AAQoqhqx9v/6t//u/F3fHGTrdd/FNCM/8fhG8R+G/felLw33vdvpvuvSl4QFLj3VT8vABCiqJooZX2//tfn/1/9pq+kl9evX3wfKKJZzGiKKIRRRVKwaoUqvWJS9SvAAAAAgBnmF0Qj8dUAEIKoaqr5//rP/X/rq9al11m+/rsS1zyywx169c5ym1pTfSixKA2C3AAQwqiaKCvt//S7/9f/a71dyTczix9PpQhJFr1m+lHOPOh6opdJllyRNy4AECKoniZmfp//S7/9f/a9cTV6zL/P45C6KEHIqKKKDGMFdOCf0tEsiSgLcBDCqGpXz//Vf+v/N3q7utU8e0Ht/nvpTRHfe9129g00b4QQIFFSvAAAAACAGeY2pCPx1RAQgqhqrP0//i/T/1/9pfF9S6d7+MaEZ+/HCN8gEK6tVs8Y6oQ1IKtV8GCFVSlykRbgEKKoaqz5//q3//68zi9Xdap8/ex8Nc5Snm1z160p65SlaUiSaJIJ8BCiqGrK/P/1/b/1/9pq+L1Sb35wfytsrlhDZHZsbIxwxjhWTEsxILcAEGKoasz5//qz/1/3vWuE85veewU33pTBC97734Upe5kpe9Clw0leAAAAAQQZpoSahBaJlMCCX//qmdNQEMKonCcr7f/2PH/r/5Xq9TVRPn6scflEs5jRFDxENRRRFzVVoxInMUtwD6Komih3X8f/0u//n/2vV31jiq9/rYk7+S0mNy5XaRcMXIKmONVZQFaleAAQwqiaKFPn/+rX/r/11eruStZz0aEZGAxCNgAAPp5sSm4nufz52fRLdGtsjKTobbkg6cAQQqhq5fp//b+3/r/7Xq+L89pf5/GDZbZWkIbI7Ni0YvLvWijLo/GJYXrwEMKoaqr5//qT/9P5vV8S5VX7/GhSl6UvHfv371991ClFy6BRe6XAAAAApBnoZFESw7/wm5AQoqiiJGP0//b+P/X/2l8carU28fGCKKJaDGiIoi4oLmiIHQRTFLlQxcAQgqhq2+f/6s/+/+bvV3errPn7hKU5Swx1znrTJzVnrncsiSXJcBDCqGqn5//u+//z/5Xd61Evff1g9ezZWUIbNkdjZFhjslaywywP5SFOAA/iqGrt+n/9Tf/r/7Xq7vjeqzv2oUpetIQ/DR2/BcvG9CMSdLlFyXAAAACAGepXRCvxVxAQwqkUK1Pn/+pv/1/8r1OJJV3+fvsAw43BYtZIkDb3Nz1adN6QpcheJQKcABBCqGrM/T/+77/+v/nNa1OlVXr77FdVbSjHVDVqhqhVj4wqggrKBJclwBCiqGrK9//6s/+/+bvWrSXzvyHw1zlLNDXrnrnrn0knNrl6+BS5ISpwEKKoaqr9P/2/j/1/9pq74XM4/P69jZs2VtCGyMdiK2yMZSRmV6RErEuAAAAAgBnqdqQ78JuAEGKoat18//1Z/+n83q74lcH2+KH8996UvDfffe91F70Uq3rygUXOfAAQoqicJ2V9v/7nz/6/+01rUutZm/imhGRQBwjZBAD5RRLOY0RRRCIkE/DVDBAUuKl5cBBCqGrK+3/9XP/X/verucarM9fehLXryywxnOc0iauVVORKJJc28BDCqKqnz//U3/6/+V3rUOKevrY+n01oSRfTWb6M8+dcDGBO5sLgWkgFrWGJ4BBCqGrK/b/+94/9f/a71q5qbrv4wWtsrSENmyOxFEtJ0TLUuUWLcAAAARQZqpSahBbJlMCDH//talm0ABDCqGqnz//Vn/r/vqanVyqrx8UPbv30pojv33vvu01goxYlCsSovXgAEIKoasz8//t/H/r/7TV64laqfP4wV1arZ4x1Q1QakLw9FVFYQIHVYtwAEMKoaqfb/+rf/6/e9avRdX6+MEtc5SnHXPXr165zlrSdEZJ9rlhPPwAQoqiYKWV9v/7X5/9f/aa1w0uq9/oPpRQhJFQaiiiihbZ8IulpSTRCxw4AEEKoatvz//Vf+v/W715rVTjx6/HY3799KYIb733t9L32r0upsJQN/YV4ABDCqKqn2//pd/+v/td3fFXrmt/VD5RRLOY0XGGIoRzRKOT8z6jhB1AWBYOXABACqGrN/p//S7/9f/a71q7uo/P45Ffz1WlGOqENSBODM1IUpVElAV4AEMKoaqfP/9V/6/83rVyOszvzofy1zlLNDXPXrn8JyJSZcvSZKAWLcBBCqGrmv0//s/n/1/9prXDqpr339bGy2ytIQ2R2bGzZFaMdi1pFLlA5cBCiqGrK+f/6t//w+L4nSXd58/cN++9KXje+/epvpS9KsDRddEYrK5OAFASpKqT+/5/31fHs6aaXLAeHh67Fh4e2txAA7jw93gAHceHu4AAO8Z9biOAUKLpolLIwqFZ/Pnj+nz9eb/3oCa9HeEmewQVEyeLnni+jHLwsovyMUX9W/neeee4AEYgbRwAAAHMm1vb3YAAABsbXZoZAAAAAAAAAAAAAAAAAAAA+gAAAPoAAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAMHdHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAQAAAAAAAAPoAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAABAAAAAQAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAD6AAACAAAAQAAAAACf21kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAKAAAACgAVcQAAAAAAC1oZGxyAAAAAAAAAAB2aWRlAAAAAAAAAAAAAAAAVmlkZW9IYW5kbGVyAAAAAiptaW5mAAAAFHZtaGQAAAABAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAHqc3RibAAAAL5zdHNkAAAAAAAAAAEAAACuYXZjMQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAABAAEAASAAAAEgAAAAAAAAAARVMYXZjNjIuMjguMTAyIGxpYngyNjQAAAAAAAAAAAAAABj//wAAADRhdmNDAWQACv/hABhnZAAKrNlEJsBEAAADAAQAAAMAUDxIllgBAAVo6+yyLP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAABOIAAAGyAAAAAYc3R0cwAAAAAAAAABAAAACgAABAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAGBjdHRzAAAAAAAAAAoAAAABAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAABAAAIAAAAAChzdHNjAAAAAAAAAAIAAAABAAAAAgAAAAEAAAACAAAAAQAAAAEAAAA8c3RzegAAAAAAAAAAAAAACgAAAuMAAAAOAAAADAAAAAwAAAAMAAAAFAAAAA4AAAAMAAAADAAAABUAAAA0c3RjbwAAAAAAAAAJAAAAMAAAA2AAAARsAAAFHwAABdUAAAbEAAAHdAAACCkAAAkLAAADVXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAIAAAAAAAAD6AAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAA+gAAAQAAAEAAAAAAs1tZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAKxEAACwRFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAJ4bWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAI8c3RibAAAAH5zdHNkAAAAAAAAAAEAAABubXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAKxEAAAAAAA2ZXNkcwAAAAADgICAJQACAASAgIAXQBUAAAAAADsoAAA7KAWAgIAFEghW5QAGgICAAQIAAAAUYnRydAAAAAAAADsoAAA7KAAAACBzdHRzAAAAAAAAAAIAAAAsAAAEAAAAAAEAAABEAAAAZHN0c2MAAAAAAAAABwAAAAEAAAABAAAAAQAAAAIAAAAFAAAAAQAAAAMAAAAEAAAAAQAAAAUAAAAFAAAAAQAAAAYAAAAEAAAAAQAAAAgAAAAFAAAAAQAAAAkAAAANAAAAAQAAAMhzdHN6AAAAAAAAAAAAAAAtAAAAPwAAAEgAAAAqAAAAMAAAADIAAAAsAAAAKQAAACsAAAArAAAAKAAAADEAAAAoAAAAKQAAACgAAAAqAAAALAAAADMAAAArAAAAJwAAACoAAAAmAAAAKgAAACgAAAAsAAAAKgAAACkAAAAqAAAAKQAAADIAAAAnAAAALQAAACcAAAApAAAAKgAAACkAAAArAAAAKwAAAC0AAAApAAAAKAAAACoAAAApAAAALAAAADEAAAAFAAAANHN0Y28AAAAAAAAACQAAAyEAAANsAAAEeAAABSsAAAXpAAAG0gAAB4AAAAg1AAAJIAAAABpzZ3BkAQAAAHJvbGwAAAACAAAAAf//AAAAHHNiZ3AAAAAAcm9sbAAAAAEAAAAtAAAAAQAAAGJ1ZHRhAAAAWm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALWlsc3QAAAAlqXRvbwAAAB1kYXRhAAAAAQAAAABMYXZmNjIuMTIuMTAy";
+var R = { probe: "env-probe-v1", collectedAt: null, href: null };
+var done = {};
+function render() {
+  R.collectedAt = new Date().toISOString();
+  document.getElementById("out").textContent = JSON.stringify(R, null, 1);
+  var total = 0, fin = 0;
+  for (var k in done) { total++; if (done[k]) fin++; }
+  document.getElementById("status").textContent = "수집 " + fin + "/" + total + " 완료";
+}
+function section(name, obj) { R[name] = obj; done[name] = true; render(); }
+function attempt(name, fn) {
+  done[name] = false;
+  try { var v = fn(); if (v && typeof v.then === "function") { v.then(function (o) { section(name, o); }, function (e) { section(name, { error: String(e && e.message || e) }); }); } else section(name, v); }
+  catch (e) { section(name, { error: String(e && e.message || e) }); }
+}
+function playAttempt(video, muted) {
+  return new Promise(function (resolve) {
+    var rec = { mutedAttr: muted, events: [], playResolved: null, playing: false, error: null };
+    var settled = false;
+    function finish() { if (!settled) { settled = true; rec.currentTime = video.currentTime; rec.paused = video.paused; resolve(rec); } }
+    ["playing", "play", "pause", "error", "stalled", "abort", "emptied"].forEach(function (ev) {
+      video.addEventListener(ev, function () { rec.events.push(ev); if (ev === "playing") { rec.playing = true; setTimeout(finish, 350); } if (ev === "error") finish(); });
+    });
+    video.muted = muted;
+    if (muted) video.setAttribute("muted", ""); else video.removeAttribute("muted");
+    video.src = MP4;
+    var p;
+    try { p = video.play(); } catch (e) { rec.error = String(e && e.message || e); finish(); return; }
+    if (p && typeof p.then === "function") {
+      p.then(function () { rec.playResolved = true; setTimeout(finish, 600); },
+             function (e) { rec.playResolved = false; rec.error = String(e && e.name + ":" + (e.message || e)); finish(); });
+    } else { rec.playResolved = "no-promise"; setTimeout(finish, 800); }
+    setTimeout(finish, 2500);
+  });
+}
+
+/* 1. 기본 환경 */
+attempt("navigator", function () {
+  var n = navigator, o = {
+    userAgent: n.userAgent, platform: n.platform, language: n.language,
+    languages: n.languages, cookieEnabled: n.cookieEnabled,
+    hardwareConcurrency: n.hardwareConcurrency, maxTouchPoints: n.maxTouchPoints,
+    vendor: n.vendor, product: n.product, onLine: n.onLine,
+    deviceMemory: ("deviceMemory" in n) ? n.deviceMemory : null,
+    userAgentData: null
+  };
+  if (n.userAgentData) {
+    o.userAgentData = { brands: n.userAgentData.brands, mobile: n.userAgentData.mobile, platform: n.userAgentData.platform };
+    if (n.userAgentData.getHighEntropyValues) {
+      return n.userAgentData.getHighEntropyValues(["platformVersion", "architecture", "model", "uaFullVersion", "fullVersionList"])
+        .then(function (h) { o.userAgentData.highEntropy = h; return o; }, function () { return o; });
+    }
+  }
+  return o;
+});
+attempt("location", function () { return { href: location.href, origin: location.origin, protocol: location.protocol, host: location.host }; });
+attempt("viewport", function () {
+  var o = { innerWidth: innerWidth, innerHeight: innerHeight, outerWidth: outerWidth, outerHeight: outerHeight,
+    devicePixelRatio: devicePixelRatio,
+    screen: { width: screen.width, height: screen.height, availWidth: screen.availWidth, availHeight: screen.availHeight, colorDepth: screen.colorDepth },
+    orientation: screen.orientation ? { type: screen.orientation.type, angle: screen.orientation.angle } : null,
+    visualViewport: null };
+  if (window.visualViewport) { var v = visualViewport; o.visualViewport = { width: v.width, height: v.height, scale: v.scale, offsetTop: v.offsetTop, offsetLeft: v.offsetLeft, pageTop: v.pageTop, pageLeft: v.pageLeft }; }
+  return o;
+});
+attempt("safeArea", function () {
+  var el = document.getElementById("saProbe"), cs = getComputedStyle(el);
+  return { insetTop: cs.paddingTop, insetRight: cs.paddingRight, insetBottom: cs.paddingBottom, insetLeft: cs.paddingLeft,
+    viewportFit: document.querySelector('meta[name="viewport"]').getAttribute("content") };
+});
+
+/* 2. 표시 환경 */
+attempt("display", function () {
+  var fp = document.getElementById("fontProbe"), rp = document.getElementById("remProbe");
+  return {
+    prefersColorSchemeDark: matchMedia("(prefers-color-scheme: dark)").matches,
+    prefersColorSchemeLight: matchMedia("(prefers-color-scheme: light)").matches,
+    prefersReducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    fontProbe100px: { width: fp.offsetWidth, height: fp.offsetHeight },
+    remProbe: { width: rp.offsetWidth, height: rp.offsetHeight, fontSize: getComputedStyle(rp).fontSize },
+    bodyFontSize: getComputedStyle(document.body).fontSize,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    tzOffsetMinutes: new Date().getTimezoneOffset()
+  };
+});
+
+/* 3. 브릿지·호스트 주입 탐지 */
+attempt("bridge", function () {
+  function desc(obj, path) {
+    if (!obj) return { present: false };
+    var keys = [];
+    try { keys = Object.keys(obj); } catch (e) { keys = ["<열거 실패:" + e.message + ">"]; }
+    return { present: true, type: typeof obj, keys: keys, postMessageType: obj.postMessage ? typeof obj.postMessage : null };
+  }
+  var o = {
+    ReactNativeWebView: desc(window.ReactNativeWebView),
+    __appsInToss: desc(window.__appsInToss),
+    AppsInToss: desc(window.AppsInToss),
+    TossBridge: desc(window.TossBridge),
+    tossBridge: desc(window.tossBridge),
+    webkit: desc(window.webkit),
+    webkitMessageHandlers: window.webkit ? desc(window.webkit.messageHandlers) : { present: false },
+    Android: desc(window.Android),
+    chrome: desc(window.chrome),
+    external: desc(window.external),
+    showOpenFilePicker: typeof window.showOpenFilePicker,
+    ReactNativeWebViewPostMessageSeen: null
+  };
+  /* 후보 이름 전수 + toss/bridge 패턴을 가진 window 키 열거 */
+  var pattern = [];
+  try {
+    Object.getOwnPropertyNames(window).forEach(function (k) { if (/toss|bridge|reactnative|appsin/i.test(k)) pattern.push(k); });
+  } catch (e) { pattern = ["<열거 실패:" + e.message + ">"]; }
+  o.windowKeysMatchingPattern = pattern;
+  return o;
+});
+
+/* 4. 저장소 */
+attempt("storage", function () {
+  var o = { localStorage: null, sessionStorage: null, indexedDB: null };
+  try {
+    localStorage.setItem("__probe__", "v1"); o.localStorage = localStorage.getItem("__probe__"); localStorage.removeItem("__probe__");
+  } catch (e) { o.localStorage = "error:" + e.message; }
+  try {
+    sessionStorage.setItem("__probe__", "v1"); o.sessionStorage = sessionStorage.getItem("__probe__"); sessionStorage.removeItem("__probe__");
+  } catch (e) { o.sessionStorage = "error:" + e.message; }
+  return new Promise(function (resolve) {
+    if (!window.indexedDB) { o.indexedDB = "unsupported"; resolve(o); return; }
+    var req = indexedDB.open("__probe_db__", 1), to = setTimeout(function () { o.indexedDB = "timeout"; resolve(o); }, 1500);
+    req.onsuccess = function () { clearTimeout(to); o.indexedDB = "opened"; try { req.result.close(); indexedDB.deleteDatabase("__probe_db__"); } catch (e) {} resolve(o); };
+    req.onerror = function () { clearTimeout(to); o.indexedDB = "error:" + (req.error && req.error.message); resolve(o); };
+  }).then(function () { return o; });
+});
+attempt("cookies", function () {
+  var o = { setRead: null, sameSiteLax: null, sameSiteNoneSecure: null, rawAfter: null };
+  function readBack(name) {
+    var parts = document.cookie.split("; ");
+    for (var i = 0; i < parts.length; i++) { if (parts[i].indexOf(name + "=") === 0) return parts[i].slice(name.length + 1); }
+    return null;
+  }
+  try {
+    document.cookie = "probe_a=hello; path=/; max-age=60";
+    o.setRead = readBack("probe_a");
+    document.cookie = "probe_b=lax; path=/; max-age=60; SameSite=Lax";
+    o.sameSiteLax = readBack("probe_b");
+    document.cookie = "probe_c=none; path=/; max-age=60; SameSite=None; Secure";
+    o.sameSiteNoneSecure = readBack("probe_c");
+    o.rawAfter = document.cookie;
+    document.cookie = "probe_a=; path=/; max-age=0"; document.cookie = "probe_b=; path=/; max-age=0"; document.cookie = "probe_c=; path=/; max-age=0";
+  } catch (e) { o.error = String(e && e.message || e); }
+  return o;
+});
+
+/* 5. 미디어 자동재생 정책 (U1 핵심) */
+function runMedia() {
+  done.mediaMuted = false; done.mediaSound = false;
+  playAttempt(document.getElementById("vMuted"), true).then(function (r) { section("mediaMuted", r); });
+  setTimeout(function () { playAttempt(document.getElementById("vSound"), false).then(function (r) { section("mediaSound", r); }); }, 400);
+}
+runMedia();
+document.getElementById("btnRerun").addEventListener("click", runMedia);
+
+/* 6. 다운로드 거동 (U3) — 자동(프로그래매틱) 1회 + 탭(제스처) 버튼 */
+function downloadTest(kind) {
+  var rec = { kind: kind, clicked: false, events: [], anchorDownloadAttr: null, note: "다운로드 완료 자체는 페이지에서 관측 불가 — blur/visibility 이벤트와 무오류 클릭만 기록" };
+  try {
+    var blob = new Blob(["env-probe download test"], { type: "text/plain" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = "env-probe-test.txt";
+    rec.anchorDownloadAttr = ("download" in a) ? a.download : "<속성 없음>";
+    document.body.appendChild(a);
+    function onBlur() { rec.events.push("window-blur"); }
+    function onVis() { rec.events.push("visibility:" + document.visibilityState); }
+    window.addEventListener("blur", onBlur); document.addEventListener("visibilitychange", onVis);
+    a.click(); rec.clicked = true;
+    setTimeout(function () { window.removeEventListener("blur", onBlur); document.removeEventListener("visibilitychange", onVis); URL.revokeObjectURL(url); a.remove(); section(kind === "gesture" ? "downloadGesture" : "downloadProgrammatic", rec); }, 1200);
+  } catch (e) { rec.error = String(e && e.message || e); section(kind === "gesture" ? "downloadGesture" : "downloadProgrammatic", rec); }
+}
+done.downloadProgrammatic = false;
+setTimeout(function () { downloadTest("programmatic"); }, 600);
+document.getElementById("btnDownload").addEventListener("click", function () { downloadTest("gesture"); });
+
+/* 7. 클립보드 */
+attempt("clipboard", function () {
+  var o = { asyncClipboard: !!navigator.clipboard, writeText: null, readBack: null, execCommandCopy: null };
+  try { o.execCommandCopy = typeof document.execCommand === "function" ? "function-present" : "absent"; } catch (e) { o.execCommandCopy = "error"; }
+  if (!navigator.clipboard || !navigator.clipboard.writeText) { o.writeText = "unsupported"; return o; }
+  return navigator.clipboard.writeText("env-probe-clip").then(function () {
+    o.writeText = "ok";
+    if (navigator.clipboard.readText) { return navigator.clipboard.readText().then(function (t) { o.readBack = t; return o; }, function (e) { o.readBack = "denied:" + (e.name || e.message); return o; }); }
+    o.readBack = "readText-unsupported"; return o;
+  }, function (e) { o.writeText = "rejected:" + (e.name || e.message); return o; });
+});
+
+/* 8. 파일 입력 (U3) — 존재·속성과 탭 시 change 이벤트 */
+attempt("fileInput", function () {
+  var fi = document.getElementById("fileInput");
+  return { present: !!fi, type: fi.type, acceptAttr: fi.getAttribute("accept"), captureAttr: fi.getAttribute("capture"),
+    filesApi: "files" in fi, note: "실제 선택은 파일 선택 테스트(탭) 버튼으로 수행" };
+});
+document.getElementById("btnFile").addEventListener("click", function () { document.getElementById("fileInput").click(); });
+document.getElementById("fileInput").addEventListener("change", function (e) {
+  var f = e.target.files && e.target.files[0];
+  section("fileInputSelection", f ? { name: f.name, size: f.size, type: f.type, lastModified: f.lastModified } : { selected: null });
+});
+
+/* 복사 버튼 */
+document.getElementById("btnCopy").addEventListener("click", function () {
+  var text = JSON.stringify(R, null, 1);
+  function fallback() {
+    var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta);
+    ta.select(); try { document.execCommand("copy"); document.getElementById("status").textContent = "복사됨 (execCommand)"; } catch (e) { document.getElementById("status").textContent = "복사 실패: " + e.message; }
+    ta.remove();
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { document.getElementById("status").textContent = "복사됨 (clipboard API)"; }, fallback);
+  } else fallback();
+});
+render();
+</script>
+</body>
+</html>

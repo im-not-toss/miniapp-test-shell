@@ -1,0 +1,176 @@
+# miniapp-test-shell
+
+An unofficial Android test shell that reproduces, on a real device and without
+the host app, the runtime environment that Apps in Toss mini apps
+(`@apps-in-toss/web-framework` SDK) expect: the system WebView container, the
+injected host objects, and the bridge wire protocol.
+
+> **Unofficial project.** miniapp-test-shell is an independent project. It is
+> not an official tool of, and is not affiliated with, Toss or Viva Republica.
+> "Toss" and "Apps in Toss" are names of the platform this shell reproduces
+> the *public contract* of; no endorsement is implied.
+
+## Clean-room basis
+
+Every contract reproduced here comes only from public sources:
+
+- the type definitions and bundle of the public npm package
+  `@apps-in-toss/web-framework` (`dist/index.d.ts`, `dist/index.js`),
+- public documentation and a public harness repository,
+- measurements taken on our own devices with our own mini app bundles.
+
+No internal implementation of any host app was copied or reverse-engineered
+from a binary. The full feature inventory, each item's public source, its
+contract, and the shell's implementation status are listed in
+[docs/CATALOG.md](docs/CATALOG.md). Features that are not in the catalog are
+not implemented — that is a deliberate clean-room rule, not an omission.
+
+Current status (counted from the code, see the catalog): all 97 inventory
+items are implemented — tier 1 (27, real behavior), tier 2 (32, device-local:
+real clipboard/storage/location/contacts/photos/permissions), tier 3 (38,
+server/account features reproduced as contract-shaped mocks driven by the
+mock profile). Methods outside the catalog are logged and answered with the
+contract-shaped error response.
+
+## Design principles
+
+### 1. Bundle delivery is a one-line CLI push
+
+The main path is: one CLI command pushes a bundle (`.ait`) to the device and
+the shell runs it automatically. A folder watch mode re-delivers and re-runs
+the bundle whenever the build output changes. Picking a file on the device or
+scanning a QR code exists only as a fallback for when no host machine is
+attached.
+
+### 2. Agent-friendly control surface first, human UI second
+
+The control surface is the product: bundle delivery, execution, state
+queries, log retrieval, and test execution are reachable from the CLI and a
+local HTTP API without touching the screen. Inputs and outputs are JSON, and
+verdicts are exit codes. The agent loop — push a bundle, run it, judge test
+cases, collect the results — closes in a single command. The on-device UI
+(bundle tiles, a detail card, a run timeline) is a minimal surface on top of
+that control plane, for a human who happens to be holding the device.
+
+## What is in the shell
+
+- System WebView container that loads a mini app bundle (`.ait`: a zip with
+  `bundle.json`, `project-package.json`, and `sources/`).
+- Host injection before page load: `window.ReactNativeWebView`,
+  `window.__appsInToss`, `window.__appsInTossConstants`, the response channel
+  (`method + "-" + eventId` emitter events), and the event channel
+  (`postMessage/appsInTossEvent` envelopes).
+- A bridge router that answers the wire methods listed as implemented in the
+  catalog: analytics logging, real file saving (`saveBase64Data`), share
+  link/panel mocks, banner and full-screen ad mocks with contract-ordered
+  callbacks, hardware back/home events, `closeView`, environment constants,
+  and app globals.
+- A mock profile (`profile.json` in the app data directory): device/group
+  ids, host app version, ad timing/reward behaviour, and the share-link
+  prefix are data, not code.
+- A full bridge log (on-screen timeline plus `files/bridge-log.jsonl`).
+- An embedded MCP server (see below) — the control plane.
+- An optional builder-authorized connection to the official console MCP
+  (`ait-console`): the shell app itself runs the OAuth flow in a Custom Tab
+  and stores the resulting tokens in app-private storage, so console tools
+  (bundle upload, test push, review request, metrics) can be called through
+  the shell. Final release is a web-console-only action and is out of scope
+  for this connection by design.
+
+## Control plane: embedded MCP server
+
+The shell embeds an MCP (Model Context Protocol) server, Streamable HTTP
+transport, so an MCP client on the same network (Claude, Cursor, or the
+bundled CLI) drives the phone directly — no middleware, no screen scraping.
+
+- Endpoint: `POST http://<device-ip>:8977/mcp`
+- Auth: every request needs the header `X-Shell-Token: <controlToken>`.
+  The token is generated per install and stored in the app-private
+  `files/profile.json` (`controlToken` field); read it with
+  `adb shell run-as <package> cat files/profile.json`.
+- Tools:
+
+  | Tool | What it does |
+  |---|---|
+  | `push_bundle` | Send a `.ait` (base64) — the shell loads and runs it immediately |
+  | `run_bundle` | Run a bundle already on the device (or re-run the last one) |
+  | `get_status` | Shell state: loaded bundle, bridge call count, server origin |
+  | `get_bridge_log` | Bridge call log tail (JSON lines) |
+  | `get_probe_dump` | Device/WebView/screen/safe-area probe dump |
+  | `run_test_cases` | Run built-in cases (probe, storage/clipboard round-trips, network status) and return pass/fail per case |
+  | `console_auth_start` | Start the console OAuth flow in the app (Custom Tab) |
+  | `console_auth_status` | Console connection state (never returns token values) |
+  | `console_auth_clear` | Disconnect: deletes the stored console tokens |
+  | `console_call` | Call an `ait-console` tool through the stored authorization |
+
+- CLI: `tools/shellctl.mjs` is a thin wrapper over this MCP server
+  (zero dependencies, Node.js):
+
+  ```sh
+  node tools/shellctl.mjs push your-app.ait --device <adb-serial>   # push + run
+  node tools/shellctl.mjs watch ./dist --device <adb-serial>        # re-push on rebuild
+  node tools/shellctl.mjs cases --device <adb-serial>               # test cases, JSON verdicts
+  node tools/shellctl.mjs log --tail 50 --device <adb-serial>
+  node tools/shellctl.mjs console status --device <adb-serial>
+  ```
+
+  With `--device`, shellctl sets up `adb forward` and reads the token from
+  the app profile automatically. With `--host <ip>` it connects directly
+  (then `--token` is required). Success prints one JSON object on stdout and
+  exits 0; failure prints an error JSON on stderr and exits 1.
+
+### Console authorization (builder's own account only)
+
+`console_auth_start` (or the "콘솔 연결" button in the app) opens the
+official authorize page in a Custom Tab. The builder signs in with **their
+own** business account — the shell never receives, proxies, or stores anyone
+else's credentials. The authorization code returns to the shell (loopback
+redirect `http://127.0.0.1:8977/oauth/callback` by default, or the app-scheme
+redirect `miniapp-test-shell://oauth/callback` when the profile sets
+`consoleRedirectMode` to `scheme`), is exchanged with PKCE, and the tokens
+are kept only in app-private storage (`files/console-auth.json`). The app UI
+shows the connection state and token expiry. Scope of this connection: the
+official console MCP tools — bundle upload, test push, review request,
+metrics. Final release and other web-only actions are out of scope.
+
+## Build
+
+No Gradle. Requirements: JDK 17 and the Android SDK (platform 34,
+build-tools 34.0.0).
+
+```sh
+cd android && ./build.sh   # produces android/miniapp-test-shell.apk
+```
+
+`build.sh` runs aapt2 + javac + d8 directly. See `INSTALL.md` for device
+installation and bundle loading.
+
+## Install and use (overview)
+
+1. Build the APK and install it on a test device (`adb install -r`).
+2. Push a bundle and start the shell with it — one line:
+
+   ```sh
+   adb push your-app.ait /sdcard/Android/data/<package>/files/bundles/
+   adb shell am start -n <package>/.MainActivity --es aitPath <path-to-bundle>
+   ```
+
+   Or open the shell and tap a bundle tile (tap = run, `•••` = details).
+3. Read the bridge log on screen, copy it from the home screen, or read
+   `files/bridge-log.jsonl` from the app data directory.
+
+The built-in environment probe page dumps the shell's host fingerprint
+(constants, injected objects, WebView settings) for comparison against a
+reference environment.
+
+## Scope limits
+
+- Receiving a host platform's console test push is out of scope by design:
+  that delivery path belongs to the platform's servers and its own app.
+- Server/account-backed features (login sessions, real ad delivery, real
+  payments, real reward grants) are reproduced only up to the call contract
+  and the app-side flow, as mocks. The catalog marks each one.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
