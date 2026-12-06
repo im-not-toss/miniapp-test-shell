@@ -10,7 +10,7 @@ Sent as `POST <endpoint>` with `Content-Type: application/json`:
 ```json
 {
   "v": 1,
-  "installId": "fabb5940-f471-4fb4-b642-2554092bad58",
+  "installId": "00000000-0000-4000-8000-000000000000",
   "appVersion": "0.3.0",
   "webViewMajor": 138,
   "androidMajor": 9,
