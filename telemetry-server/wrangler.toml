@@ -1,0 +1,20 @@
+# miniapp-shell-telemetry — anonymous usage-metric receiver for miniapp-test-shell.
+#
+# Setup:
+#   1. Create the KV namespace and put its id below:
+#        wrangler kv namespace create AGG
+#   2. (Optional) Protect /stats with a token:
+#        wrangler secret put STATS_TOKEN
+#   3. Deploy:
+#        wrangler deploy
+#   4. Point shells at it: set "telemetryEndpoint" in the app profile
+#      (files/profile.json) to "https://<your-worker-host>/collect",
+#      or bake the URL into Telemetry.DEFAULT_ENDPOINT and rebuild.
+
+name = "miniapp-shell-telemetry"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[[kv_namespaces]]
+binding = "AGG"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

@@ -163,6 +163,33 @@ The built-in environment probe page dumps the shell's host fingerprint
 (constants, injected objects, WebView settings) for comparison against a
 reference environment.
 
+## Anonymous usage metrics
+
+The shell collects anonymous, aggregate usage metrics so the maintainers can
+see which features are actually used and where they fail. This is on by
+default and is deliberately narrow:
+
+- **Collected, nothing else:** feature name, use count, success/failure
+  split, shell app version, WebView major version, Android major version,
+  plus one random per-install ID (a UUID generated on the device).
+- **Never collected:** bundle contents, bundle names or IDs, bridge argument
+  values, device identifiers, advertising ID, accounts, or anything typed
+  into a bundle.
+- **Sending:** counters are aggregated on the device and sent in one batch
+  (on app start, or once 20 counts pile up). A failed send drops the batch;
+  there is no retry loop. If no endpoint is configured, nothing is sent.
+- **Turning it off (any of the three):** in the app under
+  Settings → Advanced → Data collection; over MCP with
+  `telemetry_set_enabled`; or with `shellctl telemetry off`. Turning it off
+  stops sending immediately and deletes the local queue. The install ID can
+  be regenerated or deleted in the same settings screen.
+- **Endpoint:** builders who fork the shell point it at their own collector
+  by setting `telemetryEndpoint` in the shell profile (or the
+  `DEFAULT_ENDPOINT` constant), or leave it empty to disable sending. A
+  small reference receiver (aggregate-only storage, raw batches expire after
+  7 days) lives in [telemetry-server/](telemetry-server/). The full batch
+  schema is in [docs/TELEMETRY.md](docs/TELEMETRY.md).
+
 ## Scope limits
 
 - Receiving a host platform's console test push is out of scope by design:

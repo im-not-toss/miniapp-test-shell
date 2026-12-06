@@ -331,6 +331,19 @@ async function cmdConsole(opts, positional) {
   }
 }
 
+async function cmdTelemetry(opts, positional) {
+  const sub = positional[0];
+  if (sub === 'status') {
+    printJson(await withConn(opts, (conn) => callTool(conn, 'telemetry_status')));
+  } else if (sub === 'on') {
+    printJson(await withConn(opts, (conn) => callTool(conn, 'telemetry_set_enabled', { enabled: true })));
+  } else if (sub === 'off') {
+    printJson(await withConn(opts, (conn) => callTool(conn, 'telemetry_set_enabled', { enabled: false })));
+  } else {
+    fail('telemetry requires one of: status | on | off');
+  }
+}
+
 async function cmdWatch(opts, positional) {
   if (positional.length !== 1) fail('watch requires exactly one <dir> argument');
   const dir = positional[0];
@@ -413,6 +426,7 @@ async function main() {
     case 'cases': await cmdCases(opts, positional); break;
     case 'run': await cmdRun(opts, positional); break;
     case 'console': await cmdConsole(opts, positional); break;
+    case 'telemetry': await cmdTelemetry(opts, positional); break;
     default: fail(`unknown command: ${command}`);
   }
 }
