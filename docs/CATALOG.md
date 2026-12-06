@@ -15,20 +15,25 @@
 | 구분 | 건수 | 비고 |
 |---|---|---|
 | 전체 (명세 인벤토리) | 97 | 변함없음 |
-| 실동작 | 45 |  |
-| 목업 응답 | 44 | 계약 형태 응답·콜백만 재현 |
-| 로그만 | 5 |  |
-| 부분 | 1 | 2-10 safeAreaInsetsChange (구독 시 1회 발화, 변경 감지 없음) |
-| 미구현 | 2 | 1-21 initialURL, 3-09 authorizeSubscription |
+| 실동작 | 47 | 1-21·2-10 포함 (0.4.1 수리 후) |
+| 목업 응답 | 47 | 계약 형태 응답·콜백만 재현 |
+| 로그만 | 3 |  |
+| 부분 | 0 |  |
+| 미구현 | 0 |  |
 
 실측 와이어: dispatch 라벨 62 (async 60 + 구독 관리 2), 구독 라벨 14,
 고유 와이어 74. 부록 A async 60개와 dispatch는 양방향 완전 일치한다.
 
-알려진 코드 결함 (감사 시점, 미수정): 지원 상수가 false인데 핸들러가
-동작하는 2건 (isRequestOneTimePurchaseSupported,
-isRequestTossPayPaysBillingSupported), 구독만 받고 발화 경로가 없는
-2종 (gameInfoOverlayHidden, onVisibilityChangedByTransparentServiceWeb),
-카탈로그 미등재 와이어 1건 (navigationAccessoryEvent).
+0.4.1 수리 (2026-12-07, 공식 SDK 타입 정의·번들 코드로 대조):
+- 1-21 initialURL 상수 주입 (세션 진입 URL).
+- 3-09 authorizeSubscription은 별도 와이어가 없다. SDK 내부에서
+  requestTossPayPaysBilling 와이어로 호출되므로 그 핸들러가 커버한다.
+- 지원 상수 2건 (isRequestOneTimePurchaseSupported,
+  isRequestTossPayPaysBillingSupported)을 핸들러 실재에 맞춰 true로 정정.
+- 구독 발화 연결: gameInfoOverlayHidden은 게임 오버레이 목업이 닫힐 때,
+  onVisibilityChangedByTransparentServiceWeb는 실행 화면 진입·이탈 때
+  (페이로드 boolean), safeAreaInsetsChange는 인셋 실변경 때 재발화.
+- navigationAccessoryEvent는 공식 TdsEvent 계약으로 확인해 3-37에 등재.
 
 아래 본문의 행별 "셸 구현 상태" 열은 2단계 시점 기록이라 현행과
 어긋나는 행이 많다. 현행 상태는 BridgeRouter.java의 dispatch가 정본이다.
@@ -157,7 +162,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | 3-06 | User.getConsentedUserData | getConsentedUserData | 목업 응답 | SDK d.ts | (options:GetConsentedUserDataOptions)=>Promise<ConsentedUserData\|undefined>. 상수 isGetConsentedUserDataSupported=true 주입되나 핸들러 없음 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-07 | User.getDeclaredAgeRange | getDeclaredAgeRange | 목업 응답 | SDK d.ts | (params:GetDeclaredAgeRangeParams)=>Promise<DeclaredAgeRange>. 상수 isGetDeclaredAgeRangeSupported=true 주입되나 핸들러 없음 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-08 | TossPay.checkoutPayment (authorize) | checkoutPayment | 목업 응답 | SDK d.ts | (options:CheckoutPaymentOptions)=>Promise<CheckoutPaymentResult> | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
-| 3-09 | TossPay.authorizeSubscription (구독 결제 승인) | processProductGrant 계열 아님 — SDK 내부 경로 | 목업 응답 | SDK d.ts | 구독 결제 승인 목업. 명세 3.3 항목 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
+| 3-09 | TossPay.authorizeSubscription (구독 결제 승인) | requestTossPayPaysBilling (공유 와이어) | 목업 응답 | SDK d.ts·번들 코드 | SDK가 authorizeSubscription을 requestTossPayPaysBilling 와이어로 호출한다 (0.4.1 확인). 별도 와이어 없음 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-10 | TossPay.requestTossPayPaysBilling | requestTossPayPaysBilling | 목업 응답 | SDK d.ts | (options)=>Promise<RequestTossPayPaysBillingResult>. 상수 isRequestTossPayPaysBillingSupported=false 주입 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-11 | IAP.createOneTimePurchaseOrder | requestOneTimePurchase (이벤트 와이어) | 목업 응답 | SDK d.ts | 구독형 주문 이벤트. 상수 isRequestOneTimePurchaseSupported=false 주입 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-12 | IAP.createSubscriptionPurchaseOrder | requestSubscriptionPurchase (이벤트 와이어) | 목업 응답 | SDK d.ts | 구독형. 별칭 createSubscriptionPurchaseOrder가 이 이벤트로 연결됨 (index.js) | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
@@ -185,7 +190,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | 3-34 | partner.addAccessoryButton | addAccessoryButton | 목업 응답 | SDK d.ts | (params:AddAccessoryButtonParams)=>Promise<void> 계열 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-35 | partner.removeAccessoryButton | removeAccessoryButton | 목업 응답 | SDK d.ts | ()=>Promise<void> 계열 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 | 3-36 | appsInTossEvent | (이벤트 전송 계층 자체) | 목업 응답 | SDK d.ts AppsInTossEvent | 전송 채널(H3)은 구현됐으나 이 구독 자체의 발화 로직은 없음 | 부분 | 프로브 |
-| 3-37 | tdsEvent | (이벤트 구독) | 목업 응답 | SDK d.ts | SDK d.ts TdsEvent | 미구현 | 구독 접수·발화 없음 |
+| 3-37 | tdsEvent | (이벤트 구독) | 목업 응답 | SDK d.ts | SDK d.ts TdsEvent. 유일한 이벤트 navigationAccessoryEvent {id} — 액세서리 버튼 탭 때 발화 (0.4.1 등재) | 미구현 | 구독 접수·발화 없음 |
 | 3-38 | onVisibilityChangedByTransparentServiceWeb | onVisibilityChangedByTransparentServiceWeb (이벤트 와이어) | 목업 응답 | SDK d.ts | 구독형 가시성 변경 이벤트. Router 구독 처리 없음 | 미구현 | BridgeRouter default 분기: UNIMPLEMENTED 로그 + Error 응답 |
 
 ## 부록 A — async 와이어 메서드 고유 60개 (index.js 실측)
@@ -212,8 +217,8 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 `onVisibilityChangedByTransparentServiceWeb`, `requestNotificationAgreement`,
 `requestOneTimePurchase`, `requestSubscriptionPurchase`, `safeAreaInsetsChange`,
 `showAppsInTossAdmob`, `showFullScreenAd`, `startUpdateLocation`.
-이 중 셸이 구독을 처리하는 것은 loadFullScreenAd·showFullScreenAd뿐이다
-(그 외 구독은 접수만 되고 발화가 없거나 default로 기록된다).
+구독 발화는 0.4.1 기준 광고·구매·위치·인셋·가시성·게임 오버레이·
+액세서리 등 호스트 사건이 있는 것 전부 연결돼 있다 (상세는 갱신 절).
 
 ## 부록 B — 호스트 상수 고유 23개 (index.js 실측) 와 셸 주입 여부
 
@@ -221,8 +226,8 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 |---|---|
 | deploymentId, deviceId, groupId, operationalEnvironment, tossAppVersion, locale, platformOS, schemeUri, appsInTossGlobals | 예 (bootstrapJs) |
 | isLoadFullScreenAdSupported, isShowFullScreenAdSupported, isOpenPDFViewerSupported, isGetServerTimeSupported, isRequestReviewSupported, isGetConsentedUserDataSupported, isGetDeclaredAgeRangeSupported | 예 (전부 true — 단 핸들러 유무는 본문 표 참조) |
-| isGetCachedStatusAppsInTossAdmobSupported, isLoadAppsInTossAdmobSupported, isShowAppsInTossAdmobSupported, isRequestOneTimePurchaseSupported, isRequestTossPayPaysBillingSupported | 예 (전부 false) |
-| isFetchAlbumItemsSupported, safeAreaInsets | 아니오 (미주입) |
+| isGetCachedStatusAppsInTossAdmobSupported, isLoadAppsInTossAdmobSupported, isShowAppsInTossAdmobSupported, isRequestOneTimePurchaseSupported, isRequestTossPayPaysBillingSupported | 예 (전부 true — 0.4.1 정정) |
+| isFetchAlbumItemsSupported, safeAreaInsets | 예 (0.4.1 정정 — 감사 시점 기록이 낡았음) |
 
 ## 검증 방법 열의 뜻
 

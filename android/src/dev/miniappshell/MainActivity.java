@@ -76,6 +76,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private static final int HAIR = Color.rgb(198, 198, 200);
     private static final int CARD_HAIR = Color.rgb(229, 229, 234);
     private static final int BLUE = Color.rgb(0, 122, 255);
+    private static final int RED = Color.rgb(255, 59, 48);
 
     private static final int SCREEN_HOME = 0;
     private static final int SCREEN_DETAIL = 1;
@@ -135,6 +136,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private boolean detailIsProbe;
     private AppCatalog.Entry currentEntry;
     private String sessionKey = "";
+    private String sessionInitialUrl = "";
+    private String lastInsetsJson = "";
+    private TextView toastView;
+    private final android.os.Handler uiHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
     private int sessionKind = SESSION_NONE;
     private String runLabel = "";
     private final TimelineModel timeline = new TimelineModel();
@@ -323,6 +329,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         t.setText(label);
         t.setTextSize(sp);
         t.setTextColor(color);
+        t.setMinHeight(dp(44));
+        t.setGravity(Gravity.CENTER_VERTICAL);
         t.setOnClickListener(onClick);
         addPressTextDim(t, color);
         return t;
@@ -400,6 +408,35 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         root.addView(detailScreen);
         root.addView(runScreen);
         root.addView(consoleScreen);
+
+        toastView = new TextView(this);
+        toastView.setTextSize(14);
+        toastView.setTextColor(INK);
+        toastView.setPadding(dp(16), dp(10), dp(16), dp(10));
+        GradientDrawable toastBg = new GradientDrawable();
+        toastBg.setColor(Color.WHITE);
+        toastBg.setCornerRadius(dp(12));
+        toastBg.setStroke(1, CARD_HAIR);
+        toastView.setBackground(toastBg);
+        toastView.setElevation(dp(6));
+        toastView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        toastLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        toastLp.setMargins(dp(24), 0, dp(24), dp(96));
+        root.addView(toastView, toastLp);
+
+        lastInsetsJson = safeAreaInsetsJson().toString();
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.post(() -> {
+                String now = safeAreaInsetsJson().toString();
+                if (!now.equals(lastInsetsJson)) {
+                    lastInsetsJson = now;
+                    if (router != null) router.fireSafeAreaInsetsChanged();
+                }
+            });
+            return insets;
+        });
         setContentView(root);
     }
 
@@ -525,7 +562,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private void buildRunScreen() {
         runScreen = new LinearLayout(this);
         runScreen.setOrientation(LinearLayout.VERTICAL);
-        runScreen.setBackgroundColor(Color.WHITE);
+        runScreen.setBackgroundColor(BG);
         runScreen.setVisibility(View.GONE);
 
         LinearLayout topBar = new LinearLayout(this);
@@ -560,7 +597,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
         progressLine = new ProgressLine(this);
         runScreen.addView(progressLine, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         webView = new WebView(this);
         runScreen.addView(webView, new LinearLayout.LayoutParams(
@@ -596,11 +633,17 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     // ------------------------------------------------------------- 화면 전환
 
     private void showScreen(int target) {
+        int prev = screen;
         screen = target;
         homeScreen.setVisibility(target == SCREEN_HOME ? View.VISIBLE : View.GONE);
         detailScreen.setVisibility(target == SCREEN_DETAIL ? View.VISIBLE : View.GONE);
         runScreen.setVisibility(target == SCREEN_RUN ? View.VISIBLE : View.GONE);
         consoleScreen.setVisibility(target == SCREEN_CONSOLE ? View.VISIBLE : View.GONE);
+        if (router != null && prev != target) {
+            if (target == SCREEN_RUN) router.fireVisibilityChanged(true);
+            else if (prev == SCREEN_RUN) router.fireVisibilityChanged(false);
+        }
+        if (target != SCREEN_RUN) bridgeLog.setCurrentApp("");
         if (target == SCREEN_HOME) refreshHome();
         if (target == SCREEN_RUN) renderRunTimeline();
         if (target == SCREEN_CONSOLE) renderConsoleApps();
@@ -686,17 +729,21 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         np.setMargins(dp(12), 0, dp(12), dp(12));
         tile.addView(name, np);
 
+        FrameLayout dotsHit = new FrameLayout(this);
         GlyphView dots = new GlyphView(this, GlyphView.DOTS);
         dots.setFgColor(fg);
-        FrameLayout.LayoutParams dp2 = new FrameLayout.LayoutParams(dp(28), dp(28));
+        FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(dp(28), dp(28));
+        gp.gravity = Gravity.CENTER;
+        dotsHit.addView(dots, gp);
+        FrameLayout.LayoutParams dp2 = new FrameLayout.LayoutParams(dp(44), dp(44));
         dp2.gravity = Gravity.TOP | Gravity.END;
-        dp2.setMargins(0, dp(10), dp(10), 0);
-        tile.addView(dots, dp2);
-        dots.setOnClickListener(v -> {
+        dp2.setMargins(0, dp(2), dp(2), 0);
+        tile.addView(dotsHit, dp2);
+        dotsHit.setOnClickListener(v -> {
             if ("__probe".equals(e.appName)) openProbeDetail();
             else openDetail(e);
         });
-        addPressDim(dots, 0, true);
+        addPressDim(dotsHit, 0, true);
 
         tile.setOnClickListener(v -> {
             if ("__probe".equals(e.appName)) {
@@ -771,7 +818,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         detailTitle.setText(e.displayName);
         fillCard(new String[][]{
                 {"앱 이름", e.displayName},
-                {"번들 버전", e.deploymentId.isEmpty() ? "없음" : e.deploymentId},
+                {"배포 ID", e.deploymentId.isEmpty() ? "없음" : e.deploymentId},
                 {"SDK 버전", e.sdkVersion.isEmpty() ? "없음" : e.sdkVersion},
                 {"마지막 실행", fmtTime(runHistory.lastRun(e.appName))},
         });
@@ -817,7 +864,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             if (from <= 0) {
                 rows = new java.util.ArrayList<>();
             } else {
-                rows = TimelineModel.fromLines(bridgeLog.snapshot(), from - 1000)
+                rows = TimelineModel.fromLines(bridgeLog.snapshot(), from - 1000, key)
                         .snapshotRows();
             }
         }
@@ -913,6 +960,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         telemetry.record("bundle_run", true);
         String key = info.appName.isEmpty() ? "__unknown" : info.appName;
         sessionKey = key;
+        bridgeLog.setCurrentApp(key);
         sessionKind = SESSION_APP;
         currentEntry = findEntry(key);
         runLabel = currentEntry != null ? currentEntry.displayName
@@ -1095,7 +1143,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         }
         bridgeLog.add("host", "bundle-loaded",
                 info.appName + " deploymentId=" + info.deploymentId + " sdk=" + info.sdkVersion);
-        webView.loadUrl(origin() + "/index.html");
+        sessionInitialUrl = origin() + "/index.html";
+        webView.loadUrl(sessionInitialUrl);
         updateInfo();
     }
 
@@ -1105,7 +1154,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     private void loadHome() {
         urlMode = false;
-        webView.loadUrl(origin() + "/__shell/home");
+        sessionInitialUrl = origin() + "/__shell/home";
+        webView.loadUrl(sessionInitialUrl);
     }
 
     private void loadProbe() {
@@ -1117,8 +1167,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         runHistory.record("__probe");
         timeline.begin("프로브 열기", "환경 지문 수집");
         urlMode = false;
+        bridgeLog.setCurrentApp("__probe");
         bridgeLog.add("host", "probe-open", "");
-        webView.loadUrl(origin() + "/__shell/probe.html");
+        sessionInitialUrl = origin() + "/__shell/probe.html";
+        webView.loadUrl(sessionInitialUrl);
         showScreen(SCREEN_RUN);
         updateInfo();
     }
@@ -1153,7 +1205,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     urlMode = true;
                     currentBundle = null;
                     server.setRoot(null);
+                    bridgeLog.setCurrentApp("__url");
                     bridgeLog.add("host", "url-load", url);
+                    sessionInitialUrl = url;
                     webView.loadUrl(url);
                     showScreen(SCREEN_RUN);
                     updateInfo();
@@ -1532,6 +1586,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     private void consoleRow(LinearLayout card, String title, String sub,
             boolean first, View.OnClickListener onClick) {
+        consoleRow(card, title, sub, first, INK, onClick);
+    }
+
+    private void consoleRow(LinearLayout card, String title, String sub,
+            boolean first, int titleColor, View.OnClickListener onClick) {
         if (!first) card.addView(hairline(CARD_HAIR));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
@@ -1539,7 +1598,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextSize(16);
-        t.setTextColor(INK);
+        t.setTextColor(titleColor);
         row.addView(t);
         if (sub != null && !sub.isEmpty()) {
             TextView s = new TextView(this);
@@ -1564,7 +1623,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             consoleStatus.setText("연결되지 않았어요");
             LinearLayout card = consoleCard();
             consoleRow(card, "콘솔 연결",
-                    "토스 계정으로 인가하면 앱과 빌드를 불러올 수 있어요",
+                    "토스 계정 인가",
                     true, v -> new Thread(() -> {
                         try {
                             startConsoleAuthFlow();
@@ -1615,9 +1674,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 count++;
             }
         }
-        consoleStatus.setText("앱 " + count + "개 · 앱을 누르면 빌드 목록을 불러와요");
+        consoleStatus.setText("앱 " + count + "개");
         LinearLayout foot = consoleCard();
-        consoleRow(foot, "연결 해제", null, true, v -> {
+        consoleRow(foot, "연결 해제", null, true, RED, v -> {
             consoleAuth.clear();
             refreshConsoleLine();
             renderConsoleApps();
@@ -1699,7 +1758,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     i == 0, v -> showBuildDialog(app, item, lb));
         }
         consoleStatus.setText(app.optString("title", "")
-                + " · 빌드 " + builds.size() + "개 · 버전을 누르면 실행·테스트할 수 있어요");
+                + " · 빌드 " + builds.size() + "개");
     }
 
     private String fmtTs(JSONArray a) {
@@ -1725,8 +1784,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         String note = item.optString("releaseNote", "");
         if (!note.isEmpty()) b.append("\n릴리스 노트 · ").append(note);
         if (local == null) {
-            b.append("\n\n이 버전의 번들이 이 기기에 없어요. 실행·테스트는 "
-                    + "번들을 먼저 넣어 둔 기기에서만 돼요.");
+            b.append("\n\n이 버전의 번들이 이 기기에 없어요.");
         }
         List<DialogBtn> btns = new ArrayList<>();
         if (local != null) {
@@ -1810,32 +1868,6 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 runOnUiThread(() -> toast("테스트 푸시 실패: " + e.getMessage()));
             }
         }, "console-test-push").start();
-    }
-
-    private void onConsoleButton() {
-        if (consoleAuth.isConnected()) {
-            JSONObject st = consoleAuth.statusJson();
-            String body = "연결됨 · ait-console\n인가 시각: "
-                    + fmtTime(st.optLong("authorizedAt", 0))
-                    + "\n만료: " + fmtTime(st.optLong("expiresAt", 0))
-                    + "\n범위: 콘솔 MCP 도구 (업로드·테스트 푸시·검토 신청·지표)\n"
-                    + "최종 출시는 웹 콘솔 전용이라 여기서 하지 않아요.";
-            styledDialog("토스 콘솔 연결", dialogMessage(body),
-                    new DialogBtn("연결 해제", Color.rgb(255, 59, 48), true, v -> {
-                        consoleAuth.clear();
-                        refreshConsoleLine();
-                        toast("콘솔 연결을 해제했어요");
-                    }),
-                    new DialogBtn("닫기", BLUE, true, null));
-        } else {
-            new Thread(() -> {
-                try {
-                    startConsoleAuthFlow();
-                } catch (Exception e) {
-                    runOnUiThread(() -> toast("인가를 시작하지 못했어요: " + e.getMessage()));
-                }
-            }, "shell-console-auth").start();
-        }
     }
 
     /**
@@ -1959,8 +1991,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             c.put("isLoadAppsInTossAdmobSupported", true);
             c.put("isShowAppsInTossAdmobSupported", true);
             c.put("safeAreaInsets", safeAreaInsetsJson());
-            c.put("isRequestOneTimePurchaseSupported", false);
-            c.put("isRequestTossPayPaysBillingSupported", false);
+            c.put("initialURL", sessionInitialUrl);
+            c.put("isRequestOneTimePurchaseSupported", true);
+            c.put("isRequestTossPayPaysBillingSupported", true);
             c.put("appsInTossGlobals", globals);
             return "window.__appsInTossConstants=" + c.toString() + ";\n" + ADS_SHIM_JS;
         } catch (Exception e) {
@@ -1975,7 +2008,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 + " · deploymentId " + escapeHtml(currentBundle.deploymentId)
                 + " · SDK " + escapeHtml(currentBundle.sdkVersion) + "</p>"
                 + "<p><a href=\"/index.html\">번들 열기</a></p>")
-                : "<p>로드된 번들이 없어요. 셸 상단의 번들(.ait) 버튼으로 열어 주세요.</p>";
+                : "<p>로드된 번들이 없어요.</p>";
         return "<!doctype html><html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>미니앱 테스트 셸</title></head>"
@@ -1983,8 +2016,6 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 + "<h2>미니앱 테스트 셸</h2>"
                 + bundleLine
                 + "<p><a href=\"/__shell/probe.html\">환경 지문 프로브 열기</a></p>"
-                + "<p style=\"color:#666;font-size:13px\">이 셸은 토스 앱의 웹뷰 환경을 재현하는 "
-                + "디버깅 도구예요. 콘솔 테스트 푸시 수신은 대신할 수 없어요.</p>"
                 + "</body></html>";
     }
 
@@ -2061,7 +2092,14 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     @Override
     public void toast(String msg) {
-        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        runOnUiThread(() -> {
+            if (toastView == null) return;
+            toastView.setText(msg);
+            toastView.setVisibility(View.VISIBLE);
+            toastView.bringToFront();
+            uiHandler.removeCallbacksAndMessages(null);
+            uiHandler.postDelayed(() -> toastView.setVisibility(View.GONE), 2200);
+        });
     }
 
     // ------------------------------------------------- BridgeRouter.Host (2단계)

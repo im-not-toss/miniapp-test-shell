@@ -17,8 +17,8 @@ import android.view.View;
 public class NodeView extends View {
     private static final int GREEN = Color.rgb(52, 199, 89);
     private static final int BLUE = Color.rgb(0, 122, 255);
-    private static final int HAIR = Color.rgb(199, 199, 204);
-    private static final int PENDING_STROKE = Color.rgb(174, 174, 178);
+    private static final int HAIR = Color.rgb(198, 198, 200);
+    private static final int PENDING_STROKE = Color.rgb(198, 198, 200);
 
     private int state = TimelineModel.DONE;
     private boolean first;

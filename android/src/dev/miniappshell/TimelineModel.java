@@ -194,6 +194,12 @@ public class TimelineModel {
      * (상세 화면에서 지난 실행 세션을 보여줄 때 쓴다).
      */
     public static TimelineModel fromLines(List<String> lines, long fromTsMillis) {
+        return fromLines(lines, fromTsMillis, null);
+    }
+
+    /** appKey가 있으면 그 앱 세션으로 태그된 줄만 거른다. */
+    public static TimelineModel fromLines(List<String> lines, long fromTsMillis,
+                                          String appKey) {
         TimelineModel m = new TimelineModel();
         SimpleDateFormat fmt =
                 new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US);
@@ -203,6 +209,7 @@ public class TimelineModel {
                 String ts = o.optString("ts", "");
                 long t = fmt.parse(ts).getTime();
                 if (t < fromTsMillis) continue;
+                if (appKey != null && !appKey.equals(o.optString("app", ""))) continue;
             } catch (Exception e) {
                 continue;
             }
