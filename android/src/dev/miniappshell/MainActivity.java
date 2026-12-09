@@ -2039,10 +2039,18 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     @Override
     public void showSharePanel(String message) {
+        // 1-07 Share.share / 3-21 Viral.share: 흉내 패널 대신 안드로이드 시스템 공유
+        // 시트(ACTION_SEND chooser)를 띄워 사용자가 고른 대상으로 실제 전송한다.
+        // 공유 시트는 OS UI라 셸 UI를 따로 그리지 않는다.
         runOnUiThread(() -> {
-            styledDialog("공유하기",
-                    dialogMessage(message + "\n\n(셸 목업 공유 시트 — 실제로 전송되지 않아요)"),
-                    new DialogBtn("닫기", BLUE, true, null));
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, message == null ? "" : message);
+            try {
+                startActivity(Intent.createChooser(send, "공유하기"));
+            } catch (Exception e) {
+                toast("공유할 앱을 열지 못했어요: " + e.getMessage());
+            }
         });
     }
 
