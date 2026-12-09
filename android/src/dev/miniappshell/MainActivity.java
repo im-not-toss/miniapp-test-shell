@@ -19,9 +19,11 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -129,6 +131,14 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private int serverPort;
     private boolean urlMode;
     private Dialog fakeAdDialog;
+
+    // 2-15 PDF 뷰어 상태. 렌더러·페이지는 닫힐 때 반드시 닫는다.
+    private Dialog pdfDialog;
+    private PdfRenderer pdfRenderer;
+    private PdfRenderer.Page pdfPage;
+    private Bitmap pdfBitmap;
+    private int pdfPageIndex;
+    private File pdfTempFile;
 
     private RunHistory runHistory;
     private List<AppCatalog.Entry> catalogEntries;
@@ -2132,9 +2142,228 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         });
     }
 
+    /**
+     * 2-15 PDF 뷰어: 받은 PDF 바이트를 네이티브 PdfRenderer로 보여준다.
+     * 애플 문법 토큰으로 그린다 — 흰 표면, 헤어라인 구분선, 텍스트 버튼(파랑은 닫기·페이지 이동에만).
+     * 닫기 버튼·뒤로 가기·바깥 dismiss 모두 닫힘으로 보고 onClosed를 정확히 한 번 부른다.
+     * PDF를 열 수 없으면 onError를 부른다.
+     */
     @Override
-    public void openPdfMock(String fileName, Runnable onClose) {
-        showMockPanel("PDF 뷰어", fileName + "\n\n(셸 목업 PDF 뷰어예요)", onClose);
+    public void openPdfViewer(byte[] pdfData, String fileName,
+                              BridgeRouter.Host.PdfViewerCallback cb) {
+        runOnUiThread(() -> {
+            final boolean[] done = {false};
+            Runnable finishClosed = () -> {
+                if (done[0]) return;
+                done[0] = true;
+                closePdfViewer();
+                cb.onClosed();
+            };
+            Runnable finishError = () -> {
+                if (done[0]) return;
+                done[0] = true;
+                closePdfViewer();
+                cb.onError("openPDFViewer: PDF를 열 수 없어요");
+            };
+            if (pdfDialog != null && pdfDialog.isShowing()) pdfDialog.dismiss();
+            closePdfViewer();
+            try {
+                File dir = new File(getCacheDir(), "pdf-viewer");
+                if (!dir.exists()) dir.mkdirs();
+                String safeName = (fileName == null || fileName.isEmpty())
+                        ? "document.pdf" : fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+                pdfTempFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(pdfTempFile)) {
+                    fos.write(pdfData);
+                }
+                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(
+                        pdfTempFile, ParcelFileDescriptor.MODE_READ_ONLY);
+                try {
+                    pdfRenderer = new PdfRenderer(pfd);
+                } catch (Exception e) {
+                    try { pfd.close(); } catch (Exception ignored) {}
+                    throw e;
+                }
+                if (pdfRenderer.getPageCount() <= 0) {
+                    throw new java.io.IOException("empty pdf");
+                }
+            } catch (Exception e) {
+                toast("PDF를 열 수 없어요");
+                finishError.run();
+                return;
+            }
+            pdfPageIndex = 0;
+            String title = (fileName == null || fileName.isEmpty()) ? "document.pdf" : fileName;
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.WHITE);
+
+            LinearLayout header = new LinearLayout(this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(dp(20), dp(6), dp(8), dp(6));
+            TextView nameView = new TextView(this);
+            nameView.setText(title);
+            nameView.setTextSize(17);
+            nameView.setTextColor(INK);
+            nameView.setTypeface(Typeface.DEFAULT_BOLD);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            header.addView(nameView, nameLp);
+            TextView closeBtn = textBtn("닫기", 17, BLUE, v -> finishClosed.run());
+            closeBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+            header.addView(closeBtn);
+            root.addView(header);
+            root.addView(hairline(CARD_HAIR));
+
+            ImageView pageView = new ImageView(this);
+            pageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            pageView.setBackgroundColor(BG);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setBackgroundColor(BG);
+            scroll.addView(pageView, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            root.addView(scroll, scrollLp);
+
+            root.addView(hairline(CARD_HAIR));
+            LinearLayout footer = new LinearLayout(this);
+            footer.setOrientation(LinearLayout.HORIZONTAL);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+            footer.setPadding(dp(8), dp(2), dp(8), dp(2));
+            final Runnable[] syncFooterRef = new Runnable[1];
+            Runnable syncAfterRender = () -> {
+                if (syncFooterRef[0] != null) syncFooterRef[0].run();
+            };
+            TextView prevBtn = textBtn("‹ 이전", 16, BLUE, v -> {
+                if (pdfPageIndex > 0) {
+                    renderPdfPage(pdfPageIndex - 1, pageView, syncAfterRender);
+                }
+            });
+            prevBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+            TextView pageLabel = new TextView(this);
+            pageLabel.setTextSize(15);
+            pageLabel.setTextColor(GRAY);
+            pageLabel.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            TextView nextBtn = textBtn("다음 ›", 16, BLUE, v -> {
+                if (pdfRenderer != null && pdfPageIndex < pdfRenderer.getPageCount() - 1) {
+                    renderPdfPage(pdfPageIndex + 1, pageView, syncAfterRender);
+                }
+            });
+            nextBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+            footer.addView(prevBtn);
+            footer.addView(pageLabel, labelLp);
+            footer.addView(nextBtn);
+            root.addView(footer);
+
+            Runnable syncFooter = () -> {
+                int total = pdfRenderer != null ? pdfRenderer.getPageCount() : 0;
+                pageLabel.setText((pdfPageIndex + 1) + " / " + total);
+                prevBtn.setTextColor(pdfPageIndex > 0 ? BLUE : GRAY);
+                nextBtn.setTextColor(pdfRenderer != null
+                        && pdfPageIndex < total - 1 ? BLUE : GRAY);
+            };
+            syncFooterRef[0] = syncFooter;
+
+            Dialog d = new Dialog(this);
+            d.setContentView(root);
+            d.setCancelable(true);
+            d.setOnDismissListener(x -> finishClosed.run());
+            pdfDialog = d;
+            d.show();
+            if (d.getWindow() != null) {
+                d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.WHITE));
+                d.getWindow().setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+            }
+            renderPdfPage(0, pageView, syncFooter);
+            syncFooter.run();
+        });
+    }
+
+    /** PDF 뷰어 자원 정리. 다이얼로그를 닫을 때와 열기 실패 때 함께 쓴다. */
+    private void closePdfViewer() {
+        if (pdfDialog != null) {
+            Dialog d = pdfDialog;
+            pdfDialog = null;
+            try { d.dismiss(); } catch (Exception ignored) {}
+        }
+        if (pdfPage != null) {
+            try { pdfPage.close(); } catch (Exception ignored) {}
+            pdfPage = null;
+        }
+        if (pdfRenderer != null) {
+            try { pdfRenderer.close(); } catch (Exception ignored) {}
+            pdfRenderer = null;
+        }
+        if (pdfBitmap != null) {
+            pdfBitmap.recycle();
+            pdfBitmap = null;
+        }
+        if (pdfTempFile != null) {
+            try { pdfTempFile.delete(); } catch (Exception ignored) {}
+            pdfTempFile = null;
+        }
+    }
+
+    /** PDF 페이지를 화면 너비에 맞춰 렌더링한다. 무거운 렌더링은 워커 스레드에서 한다. */
+    private void renderPdfPage(int index, ImageView pageView, Runnable onDone) {
+        if (pdfRenderer == null) return;
+        final int target = index;
+        new Thread(() -> {
+            Bitmap bmp = null;
+            int count = 0;
+            try {
+                PdfRenderer.Page page;
+                synchronized (MainActivity.this) {
+                    if (pdfRenderer == null) return;
+                    count = pdfRenderer.getPageCount();
+                    if (target < 0 || target >= count) return;
+                    if (pdfPage != null) {
+                        try { pdfPage.close(); } catch (Exception ignored) {}
+                    }
+                    page = pdfRenderer.openPage(target);
+                    pdfPage = page;
+                }
+                int widthPx = getResources().getDisplayMetrics().widthPixels;
+                int targetW = Math.max(320, widthPx - dp(24));
+                float scale = (float) targetW / page.getWidth();
+                int h = Math.round(page.getHeight() * scale);
+                if (h > 4096) {
+                    scale = 4096f / page.getHeight();
+                    h = 4096;
+                }
+                int w = Math.round(page.getWidth() * scale);
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                bmp.eraseColor(Color.WHITE);
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            } catch (Exception e) {
+                bmp = null;
+            }
+            final Bitmap out = bmp;
+            final int total = count;
+            runOnUiThread(() -> {
+                if (pdfRenderer == null) {
+                    if (out != null) out.recycle();
+                    return;
+                }
+                if (out != null) {
+                    if (pdfBitmap != null) pdfBitmap.recycle();
+                    pdfBitmap = out;
+                    pdfPageIndex = target;
+                    pageView.setImageBitmap(out);
+                }
+                if (onDone != null) onDone.run();
+            });
+        }, "shell-pdf-render").start();
     }
 
     @Override

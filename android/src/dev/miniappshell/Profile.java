@@ -50,8 +50,6 @@ public class Profile {
     public String gameNickname = "shell-tester";
     // 권한 강제 거부 목록 ("name:access" CSV). 비어 있으면 실제 기기 권한 상태를 따른다.
     public String permissionDenied = "";
-    // 서버 시각 오프셋 (getServerTime 목업 보정)
-    public long serverTimeOffsetMs = 0;
     // 바이럴 캠페인 목업 (getViralCampaign 응답 원본 JSON 문자열)
     public String viralCampaignJson = "";
     // 콘솔 OAuth 리다이렉트 방식: loopback(기본, 제어 서버 콜백) | scheme(앱 스킴 콜백)
@@ -141,7 +139,6 @@ public class Profile {
             gameProfileFound = o.optBoolean("gameProfileFound", gameProfileFound);
             gameNickname = o.optString("gameNickname", gameNickname);
             permissionDenied = o.optString("permissionDenied", permissionDenied);
-            serverTimeOffsetMs = o.optLong("serverTimeOffsetMs", serverTimeOffsetMs);
             viralCampaignJson = o.optString("viralCampaignJson", viralCampaignJson);
             consoleRedirectMode = o.optString("consoleRedirectMode", consoleRedirectMode);
             telemetryEndpoint = o.optString("telemetryEndpoint", telemetryEndpoint);
@@ -174,7 +171,6 @@ public class Profile {
             o.put("gameProfileFound", gameProfileFound);
             o.put("gameNickname", gameNickname);
             o.put("permissionDenied", permissionDenied);
-            o.put("serverTimeOffsetMs", serverTimeOffsetMs);
             o.put("viralCampaignJson", viralCampaignJson);
             o.put("consoleRedirectMode", consoleRedirectMode);
             o.put("telemetryEndpoint", telemetryEndpoint);

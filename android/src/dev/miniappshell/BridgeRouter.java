@@ -18,6 +18,8 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HashMap;
@@ -76,8 +78,14 @@ public class BridgeRouter {
         /** 목업 패널 (리뷰 요청·리더보드 등). 닫히면 onClose. */
         void showMockPanel(String title, String body, Runnable onClose);
 
-        /** PDF 뷰어 흉내. 닫히면 onClose — 그때 "CLOSE"를 응답한다. */
-        void openPdfMock(String fileName, Runnable onClose);
+        /** PDF 뷰어. Base64 디코드된 PDF 바이트를 네이티브 PdfRenderer로 보여준다.
+         * 닫히면 onClosed, 열 수 없으면 onError — 각각 'CLOSE' 응답 / Error 응답으로 잇는다. */
+        interface PdfViewerCallback {
+            void onClosed();
+            void onError(String message);
+        }
+
+        void openPdfViewer(byte[] pdfData, String fileName, PdfViewerCallback cb);
 
         void pickAlbumItems(boolean allowVideo, AlbumPickCallback cb);
 
@@ -214,6 +222,42 @@ public class BridgeRouter {
         } catch (Exception e) {
             respond(bridgeId, method, eventId, "null", true);
         }
+    }
+
+    /**
+     * 2-14 서버 시각 실측: HTTPS HEAD 응답의 Date 헤더를 읽는다.
+     * Date는 응답 생성 시각이라 왕복 시간의 절반을 더해 현재 서버 시각으로 보정한다.
+     * 1차(google.com) 실패 시 2차(cloudflare.com)를 시도하고, 둘 다 실패하면
+     * 기기 시계로 폴백한다. 새 외부 의존 라이브러리는 쓰지 않는다.
+     */
+    private long fetchServerTimeMs() {
+        String[] urls = {"https://www.google.com/", "https://www.cloudflare.com/"};
+        for (String u : urls) {
+            HttpURLConnection c = null;
+            try {
+                long t0 = System.currentTimeMillis();
+                c = (HttpURLConnection) new URL(u).openConnection();
+                c.setRequestMethod("HEAD");
+                c.setConnectTimeout(3000);
+                c.setReadTimeout(3000);
+                c.setInstanceFollowRedirects(true);
+                c.connect();
+                long dateMs = c.getHeaderFieldDate("Date", 0);
+                long t1 = System.currentTimeMillis();
+                if (dateMs > 0) {
+                    long serverTime = dateMs + (t1 - t0) / 2;
+                    log.add("host", "serverTime", u + " Date → " + serverTime);
+                    return serverTime;
+                }
+                log.add("host", "serverTime", u + " 응답에 Date 헤더 없음");
+            } catch (Exception e) {
+                log.add("host", "serverTime", u + " 조회 실패: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        log.add("host", "serverTime", "조회 실패 — 기기 시계 폴백");
+        return System.currentTimeMillis();
     }
 
     private void fireEvent(Subscription sub, JSONObject payload) {
@@ -394,19 +438,62 @@ public class BridgeRouter {
                 respondValue(bridgeId, method, eventId, device.networkStatus());
                 break;
             case "getServerTime": {
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("serverTime", System.currentTimeMillis() + profile.serverTimeOffsetMs);
-                    respond(bridgeId, method, eventId, o.toString(), false);
-                } catch (Exception e) {
-                    respondError(bridgeId, method, eventId, String.valueOf(e.getMessage()));
-                }
+                // 2-14: 로컬 시계 + 프로필 오프셋을 버리고 HTTP Date 헤더로 실측한
+                // 서버 시각을 돌려준다. 네트워크 조회는 워커 스레드에서 하고,
+                // 조회 실패·오프라인이면 기기 시계로 폴백한다 (계약 number|undefined 허용 범위).
+                final String fBridgeId = bridgeId;
+                final String fMethod = method;
+                final String fEventId = eventId;
+                new Thread(() -> {
+                    final long serverTime = fetchServerTimeMs();
+                    handler.post(() -> {
+                        try {
+                            JSONObject o = new JSONObject();
+                            o.put("serverTime", serverTime);
+                            respond(fBridgeId, fMethod, fEventId, o.toString(), false);
+                        } catch (Exception e) {
+                            respondError(fBridgeId, fMethod, fEventId,
+                                    String.valueOf(e.getMessage()));
+                        }
+                    });
+                }, "shell-server-time").start();
                 break;
             }
             case "openPDFViewer": {
-                String fileName = arg0 != null ? arg0.optString("filename", "document.pdf") : "document.pdf";
-                host.openPdfMock(fileName,
-                        () -> respondValue(bridgeId, method, eventId, "CLOSE"));
+                // 2-15: Base64 PDF 데이터를 디코드해 네이티브 뷰어로 연다.
+                // 닫히면 'CLOSE', 열 수 없으면 Error를 응답한다.
+                String data = arg0 != null ? arg0.optString("data", "") : "";
+                String fileName = arg0 != null ? arg0.optString("filename", "document.pdf")
+                        : "document.pdf";
+                if (data == null || data.isEmpty()) {
+                    respondError(bridgeId, method, eventId, "openPDFViewer: data is empty");
+                    break;
+                }
+                // data: URL 접두(data:application/pdf;base64,...)도 허용한다.
+                if (data.startsWith("data:")) {
+                    int comma = data.indexOf(',');
+                    if (comma >= 0) data = data.substring(comma + 1);
+                }
+                final byte[] pdf;
+                try {
+                    pdf = Base64.decode(data, Base64.DEFAULT);
+                } catch (Exception e) {
+                    respondError(bridgeId, method, eventId,
+                            "openPDFViewer: data is not valid base64");
+                    break;
+                }
+                final String fBridgeId = bridgeId;
+                final String fMethod = method;
+                final String fEventId = eventId;
+                host.openPdfViewer(pdf, fileName, new Host.PdfViewerCallback() {
+                    @Override public void onClosed() {
+                        respondValue(fBridgeId, fMethod, fEventId, "CLOSE");
+                    }
+
+                    @Override public void onError(String message) {
+                        respondError(fBridgeId, fMethod, fEventId, message);
+                    }
+                });
                 break;
             }
             case "setScreenAwakeMode":
