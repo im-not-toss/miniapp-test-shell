@@ -55,6 +55,7 @@ public class BridgeRouter {
     public interface Host {
         void emitToPage(String bridgeId, String eventName, String dataJson, boolean throwOccurred);
 
+        /** 안드로이드 시스템 공유 시트(ACTION_SEND chooser)를 띄운다. 1-07·3-21 공용. */
         void showSharePanel(String message);
 
         /** 가짜 전면 광고를 띄운다. 닫히면 onClosed가 불린다. */
