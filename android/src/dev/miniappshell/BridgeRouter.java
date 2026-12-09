@@ -2,6 +2,7 @@ package dev.miniappshell;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.location.LocationListener;
 import android.net.Uri;
 import android.os.Build;
@@ -17,6 +18,8 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -605,7 +608,7 @@ public class BridgeRouter {
                 try {
                     JSONObject o = new JSONObject();
                     o.put("type", "HASH");
-                    o.put("hash", profile.userHash);
+                    o.put("hash", getOrCreateAnonymousKey());
                     respond(bridgeId, method, eventId, o.toString(), false);
                 } catch (Exception e) {
                     respondError(bridgeId, method, eventId, String.valueOf(e.getMessage()));
@@ -1183,6 +1186,27 @@ public class BridgeRouter {
         if (url == null || url.isEmpty()) return "base";
         int h = url.hashCode();
         return Integer.toString(Math.abs(h), 36);
+    }
+
+    // 3-05 getAnonymousKey / 3-32 getUserKeyForGame (동일 와이어, SDK 별칭):
+    // 프로필 고정 해시가 아니라 최초 1회 암호학적 난수로 만든 해시를
+    // SharedPreferences에 저장하고, 이후 호출에서는 같은 값을 돌려준다.
+    // 계약: GetAnonymousKeyResponse {hash, type: 'HASH'}.
+    private String getOrCreateAnonymousKey() throws Exception {
+        SharedPreferences prefs = ctx.getSharedPreferences(
+                "shell-anon-key", Context.MODE_PRIVATE);
+        String hash = prefs.getString("anonymousKeyHash", "");
+        if (hash != null && !hash.isEmpty()) return hash;
+        byte[] random = new byte[32];
+        new SecureRandom().nextBytes(random);
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(random);
+        StringBuilder sb = new StringBuilder(64);
+        for (byte b : digest) sb.append(String.format("%02x", b & 0xff));
+        hash = sb.toString();
+        // apply()가 아니라 commit()으로 동기 저장한다 — 응답 직후 앱이
+        // 완전히 종료돼도 다음 실행에서 같은 키가 돌아와야 한다.
+        prefs.edit().putString("anonymousKeyHash", hash).commit();
+        return hash;
     }
 
     private String saveBase64(String data, String fileName, String mimeType) throws Exception {
