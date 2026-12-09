@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- 3-24: API 33+ 런타임 알림 권한. API 32 이하에서는 선언만 되고 무시된다. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- API 28 이하에서 공용 다운로드 폴더에 쓸 때만 쓴다. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -27,6 +29,20 @@
         android:debuggable="true"
         android:usesCleartextTraffic="true"
         android:requestLegacyExternalStorage="true">
+
+        <!-- 3-23 Play Core 인앱 리뷰: play-core-common AAR의 매니페스트 선언을
+             비Gradle 빌드라 직접 옮겼다. 테마는 AAR의 Theme.PlayCore.Transparent와
+             같은 역할의 프레임워크 반투명 테마다. -->
+        <activity
+            android:name="com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
+            android:exported="false"
+            android:stateNotNeeded="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- play-services-basement이 런타임에 읽는 버전 메타데이터
+             (basement res/values의 google_play_services_version과 동일 값). -->
+        <meta-data
+            android:name="com.google.android.gms.version"
+            android:value="12451000" />
 
         <activity
             android:name=".MainActivity"
