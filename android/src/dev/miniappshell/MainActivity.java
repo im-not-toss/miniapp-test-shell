@@ -44,6 +44,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.gms.tasks.Task;
+import com.google.android.play.core.review.ReviewException;
+import com.google.android.play.core.review.ReviewInfo;
+import com.google.android.play.core.review.ReviewManager;
+import com.google.android.play.core.review.ReviewManagerFactory;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -163,6 +169,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private static final int REQ_PERM = 43;
     private static final int REQ_CAMERA = 44;
     private static final int REQ_ALBUM = 45;
+    private static final int REQ_NOTIF = 46;
 
     private ControlServer controlServer;
     private Telemetry telemetry;
@@ -172,6 +179,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private BridgeRouter.AlbumPickCallback albumPickCallback;
     private BridgeRouter.CameraCallback cameraCallback;
     private Runnable permCallback;
+    /** 3-24 알림 권한 요청의 대기 콜백들. 동시 요청이 겹쳐도 전부 결과를 받는다. */
+    private final ArrayList<BridgeRouter.PermissionResultCallback> notifPermCallbacks =
+            new ArrayList<>();
     private Uri cameraOutputUri;
     private TextView runBackBtn;
     private TextView accessoryBtn;
@@ -1132,6 +1142,16 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             Runnable cb = permCallback;
             permCallback = null;
             cb.run();
+        } else if (requestCode == REQ_NOTIF) {
+            // 3-24: POST_NOTIFICATIONS 요청 결과. 대기 중인 콜백 전부에 전달한다.
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            ArrayList<BridgeRouter.PermissionResultCallback> cbs =
+                    new ArrayList<>(notifPermCallbacks);
+            notifPermCallbacks.clear();
+            for (BridgeRouter.PermissionResultCallback cb : cbs) {
+                try { cb.onResult(granted); } catch (Exception ignored) { }
+            }
         }
     }
 
@@ -2417,6 +2437,62 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             permCallback = onDone;
             requestPermissions(perms, REQ_PERM);
         });
+    }
+
+    @Override
+    public void requestSinglePermission(String perm,
+                                        BridgeRouter.PermissionResultCallback cb) {
+        // 3-24: 단일 권한 요청 + 결과 콜백. OS가 다이얼로그 없이 즉시 거부해도
+        // onRequestPermissionsResult가 오므로 결과는 항상 콜백으로 돌아간다.
+        runOnUiThread(() -> {
+            if (cb != null) notifPermCallbacks.add(cb);
+            requestPermissions(new String[]{perm}, REQ_NOTIF);
+        });
+    }
+
+    @Override
+    public void requestInAppReview(Runnable onDone) {
+        // 3-23: Play Core 인앱 리뷰 실 플로우. 계약은 () => Promise<void>라
+        // 다이얼로그 표시·실패 무관하게 onDone을 반드시 부른다. 셸은 사이드로드
+        // 설치라 Play가 플로우를 거부할 수 있고, 그 사유는 브릿지 로그에 남긴다.
+        runOnUiThread(() -> {
+            Runnable done = () -> { if (onDone != null) onDone.run(); };
+            try {
+                ReviewManager manager = ReviewManagerFactory.create(this);
+                manager.requestReviewFlow().addOnCompleteListener(reqTask -> {
+                    if (!reqTask.isSuccessful() || reqTask.getResult() == null) {
+                        bridgeLog.add("host", "review-flow-failed",
+                                describeReviewError(reqTask.getException()));
+                        done.run();
+                        return;
+                    }
+                    ReviewInfo info = reqTask.getResult();
+                    bridgeLog.add("host", "review-flow-ok", "launching review flow");
+                    manager.launchReviewFlow(this, info)
+                            .addOnCompleteListener(launchTask -> {
+                                bridgeLog.add("host", "review-launched",
+                                        launchTask.isSuccessful() ? "completed"
+                                                : "failed: "
+                                                + describeReviewError(
+                                                        launchTask.getException()));
+                                done.run();
+                            });
+                });
+            } catch (Exception e) {
+                bridgeLog.add("host", "review-error", String.valueOf(e));
+                done.run();
+            }
+        });
+    }
+
+    /** ReviewException이면 에러 코드를 함께 적고, 아니면 예외 문자열을 돌려준다. */
+    private static String describeReviewError(Exception e) {
+        if (e == null) return "no result";
+        if (e instanceof ReviewException) {
+            return "ReviewException code=" + ((ReviewException) e).getErrorCode()
+                    + " " + String.valueOf(e.getMessage());
+        }
+        return String.valueOf(e);
     }
 
     @Override

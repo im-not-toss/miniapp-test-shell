@@ -1,5 +1,6 @@
 package dev.miniappshell;
 
+import android.app.NotificationManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -57,6 +58,11 @@ public class BridgeRouter {
         void onCancelled();
     }
 
+    /** 단일 런타임 권한 요청의 결과 콜백. 3-24 알림 동의용. */
+    public interface PermissionResultCallback {
+        void onResult(boolean granted);
+    }
+
     public interface Host {
         void emitToPage(String bridgeId, String eventName, String dataJson, boolean throwOccurred);
 
@@ -93,6 +99,13 @@ public class BridgeRouter {
 
         /** 런타임 권한 요청. 끝나면(승인·거부 무관) onDone. */
         void requestRuntimePermissions(String[] perms, Runnable onDone);
+
+        /** 단일 런타임 권한 요청. 결과를 granted로 돌려준다. 3-24 알림 동의용. */
+        void requestSinglePermission(String perm, PermissionResultCallback cb);
+
+        /** Play Core 인앱 리뷰 실 플로우. 끝나면(표시·실패 무관) onDone. 3-23용.
+         * 계약은 () => Promise&lt;void&gt;라 실패해도 onDone은 반드시 부른다. */
+        void requestInAppReview(Runnable onDone);
 
         void openAppSettings();
 
@@ -258,6 +271,19 @@ public class BridgeRouter {
         }
         log.add("host", "serverTime", "조회 실패 — 기기 시계 폴백");
         return System.currentTimeMillis();
+    }
+
+    /** API 24+ NotificationManager.areNotificationsEnabled() 래퍼.
+     *  API 33 미만의 3-24 판정용. 매니저를 못 얻으면 허용으로 본다. */
+    private boolean notificationsEnabled() {
+        if (Build.VERSION.SDK_INT < 24) return true;
+        try {
+            NotificationManager nm = (NotificationManager)
+                    ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            return nm == null || nm.areNotificationsEnabled();
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private void fireEvent(Subscription sub, JSONObject payload) {
@@ -851,8 +877,11 @@ public class BridgeRouter {
                 respond(bridgeId, method, eventId, "null", false);
                 break;
             case "requestMiniAppReview":
-                host.showMockPanel("리뷰 요청", "셸 목업 리뷰 다이얼로그예요. 실제로 게시되지 않아요.", null);
-                respond(bridgeId, method, eventId, "null", false);
+                // 3-23: 목업 패널 대신 Play Core 인앱 리뷰 실 플로우를 호출한다.
+                // 계약 () => Promise<void>라 플로우 완료·실패 무관하게 void로 응답한다.
+                // 실패 사유는 MainActivity가 브릿지 로그(review-*)에 남긴다.
+                host.requestInAppReview(() ->
+                        respond(bridgeId, method, eventId, "null", false));
                 break;
             case "loadAppsInTossAdmob": {
                 String adGroupId = arg0 != null ? arg0.optString("adGroupId", "") : "";
@@ -1018,11 +1047,30 @@ public class BridgeRouter {
                 break;
             }
             case "requestNotificationAgreement": {
-                handler.postDelayed(() -> {
-                    if (!subscriptions.containsKey(sub.id)) return;
-                    // 계약상 payload는 결과 문자열 자체다.
-                    fireEventRaw(sub, JSONObject.quote(profile.notificationAgreement));
-                }, 300);
+                // 3-24: 프로필 문자열 발화 대신 실제 알림 동의 상태를 발화한다.
+                // 계약상 payload는 결과 문자열 자체다.
+                if (Build.VERSION.SDK_INT < 33) {
+                    // API 33 미만에는 POST_NOTIFICATIONS 런타임 권한이 없고
+                    // 알림은 기본 허용이다. 설정에서 꺼둔 경우만 거부로 매핑한다.
+                    boolean enabled = notificationsEnabled();
+                    fireEventRaw(sub, JSONObject.quote(
+                            enabled ? "alreadyAgreed" : "agreementRejected"));
+                    break;
+                }
+                if (ctx.checkSelfPermission(
+                        android.Manifest.permission.POST_NOTIFICATIONS)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    fireEventRaw(sub, JSONObject.quote("alreadyAgreed"));
+                    break;
+                }
+                final Subscription fSub = sub;
+                host.requestSinglePermission(
+                        android.Manifest.permission.POST_NOTIFICATIONS,
+                        granted -> {
+                            if (!subscriptions.containsKey(fSub.id)) return;
+                            fireEventRaw(fSub, JSONObject.quote(
+                                    granted ? "newAgreement" : "agreementRejected"));
+                        });
                 break;
             }
             case "contactsViral": {

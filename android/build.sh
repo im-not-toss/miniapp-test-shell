@@ -30,12 +30,15 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
   --version-code 8 --version-name 0.4.1
 
 find src "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-javac -encoding UTF-8 -cp "$JAR" -d "$OUT/classes" @"$OUT/sources.txt"
+# 3-23 Play Core용 벤더 jar (android/libs/*.jar). 없으면 빈 클래스패스다.
+LIB_JARS=$(ls libs/*.jar 2>/dev/null | tr '\n' ':' || true)
+javac -encoding UTF-8 -cp "$JAR${LIB_JARS:+:$LIB_JARS}" -d "$OUT/classes" @"$OUT/sources.txt"
 
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
   --min-api 26 --lib "$JAR" \
   --output "$OUT/dex" \
-  $(find "$OUT/classes" -name '*.class')
+  $(find "$OUT/classes" -name '*.class') \
+  $(ls libs/*.jar 2>/dev/null || true)
 
 cp "$OUT/unsigned.apk" "$OUT/with-dex.apk"
 (cd "$OUT/dex" && zip -q ../with-dex.apk classes.dex)
