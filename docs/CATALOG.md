@@ -103,6 +103,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | H3 | 이벤트 채널 | postMessage/appsInTossEvent | 실동작 | 실측: tossEventMethod | envelope {subscriptionId,kind:'event'\|'error',payload}. 구독은 __subscribeAppEvent/__unsubscribeAppEvent | 구현됨 | 프로브 |
 | H4 | window.__appsInToss (ads 하위 포함) | (직접 객체) __appsInToss.ads.* | 실동작 | 실측: 자체 번들의 저장 헬퍼 | ads.initialize/attachBanner/destroy/destroyAll 직접 호출 객체. 아래 TossAds 항목과 동일 계약 | 구현됨 | 프로브 |
 | H5 | window.__appsInTossConstants | (상수 객체) getConstant 전체 | 실동작 | 실측: 자체 번들의 뒤로가기 헬퍼 | 페이지 로드 전 주입되는 상수 객체. 개별 상수는 부록 B와 3.1 Environment 항목 참조 | 구현됨 | 프로브 |
+| H6 | intoss:// 앱 간 이동 | (WebView 이동 가로채기) intoss://<앱이름> | 실동작 | 팩토리 E2E 요구 + 셸 자체 실측 (INTOSS-ROUTING-RESULT) | intoss://<앱이름> 이동을 가로채 셸 안 번들로 전환. 이름은 bundle.json config.appName 기준(표시 이름도 허용). 없는 앱이면 안내 다이얼로그 + 브릿지 로그. intoss-private:// 은 건드리지 않는다 | 구현됨 | 수동 |
 
 ## 3.1 순서 1 — 실사용
 

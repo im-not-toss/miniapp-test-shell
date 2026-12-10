@@ -1016,6 +1016,80 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         startActivityForResult(pick, REQ_PICK_AIT);
     }
 
+    /**
+     * intoss:// 앱 간 이동 라우팅 (호스트 표면 H6).
+     * intoss://<앱이름>[/...] 이동을 가로채 셸 안의 번들로 전환한다.
+     * 이름은 bundle.json config.appName 기준(표시 이름도 허용)이며,
+     * 셸에 없는 앱이면 안내 다이얼로그를 띄우고 브릿지 로그에 남긴다.
+     * intoss:// 가 아니면 false를 돌려줘 WebView 기본 동작을 유지한다.
+     * intoss-private:// 은 다른 스킴이라 건드리지 않는다.
+     */
+    private boolean handleIntossNavigation(String url) {
+        Uri uri;
+        try {
+            uri = Uri.parse(url);
+        } catch (Exception e) {
+            return false;
+        }
+        if (!"intoss".equals(uri.getScheme())) return false;
+        String appName = parseIntossAppName(uri);
+        if (appName == null || appName.isEmpty()) {
+            bridgeLog.add("host", "intoss-not-found", "앱 이름 없는 이동: " + url);
+            telemetry.record("intoss_route", false);
+            showIntossNotFound("");
+            return true;
+        }
+        // 홈 새로고침 이후에 푸시된 번들도 잡히게 매번 새로 스캔한다.
+        catalogEntries = AppCatalog.scan(this);
+        AppCatalog.Entry target = null;
+        for (AppCatalog.Entry e : catalogEntries) {
+            if (e.appName.equals(appName)) { target = e; break; }
+        }
+        if (target == null) {
+            for (AppCatalog.Entry e : catalogEntries) {
+                if (e.displayName.equals(appName)) { target = e; break; }
+            }
+        }
+        if (target == null) {
+            bridgeLog.add("host", "intoss-not-found", appName + " " + url);
+            telemetry.record("intoss_route", false);
+            showIntossNotFound(appName);
+            return true;
+        }
+        bridgeLog.add("host", "intoss-route", appName + " → " + target.deploymentId);
+        telemetry.record("intoss_route", true);
+        runEntry(target);
+        return true;
+    }
+
+    /**
+     * intoss://<앱이름>[/...]에서 앱 이름을 뽑는다.
+     * 호스트가 앱 이름이다. 다만 intoss://miniapp/<앱이름> 형태도
+     * 받아 첫 경로 조각을 앱 이름으로 쓴다.
+     */
+    private static String parseIntossAppName(Uri uri) {
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) return "";
+        if ("miniapp".equals(host) || "app".equals(host)) {
+            String path = uri.getPath();
+            if (path == null) return "";
+            for (String p : path.split("/")) {
+                if (!p.isEmpty()) return p;
+            }
+            return "";
+        }
+        return host;
+    }
+
+    /** 셸에 없는 앱으로의 이동 안내 — 애플 문법 토큰의 styledDialog. */
+    private void showIntossNotFound(String appName) {
+        String msg = appName.isEmpty()
+                ? "이동할 앱이 셸에 없습니다"
+                : "이동할 앱이 셸에 없습니다: " + appName;
+        styledDialog("앱 간 이동", dialogMessage(msg),
+                new DialogBtn("확인", BLUE, true, null));
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private void setupWebView() {
         WebView.setWebContentsDebuggingEnabled(true);
@@ -1036,6 +1110,13 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     // URL 직접 로드는 서버 주입을 못 쓰므로 시작 시점에 best-effort 주입.
                     view.evaluateJavascript(bootstrapJs(), null);
                 }
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view,
+                                                      android.webkit.WebResourceRequest req) {
+                if (req == null || !req.isForMainFrame()) return false;
+                return handleIntossNavigation(req.getUrl().toString());
             }
 
             @Override
