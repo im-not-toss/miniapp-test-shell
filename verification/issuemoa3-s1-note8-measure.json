@@ -1,0 +1,135 @@
+{
+ "freshLoad": {
+  "pushMs": 3383,
+  "origin": "http://127.0.0.1:39787",
+  "cards": 30,
+  "firstCardsMs": 4515,
+  "h1": {
+   "text": "오늘의 화제",
+   "top": 16,
+   "marginTop": "0px",
+   "wrapPaddingTop": "16px"
+  },
+  "faviconResource": [],
+  "feedResource": [
+   {
+    "status": 200,
+    "dur": 500
+   }
+  ],
+  "consoleErrors": [],
+  "netFailed": [
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "",
+    "canceled": false
+   },
+   {
+    "url": "",
+    "errorText": "",
+    "canceled": false
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "",
+    "canceled": false
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   },
+   {
+    "url": "",
+    "errorText": "net::ERR_ABORTED",
+    "canceled": true
+   }
+  ],
+  "faviconNet": []
+ },
+ "reload": {
+  "cards": 30,
+  "firstCardsMs": 1719,
+  "h1": {
+   "top": 16,
+   "marginTop": "0px"
+  },
+  "consoleErrorsTotal": 0
+ },
+ "failState": {
+  "subText": "12월 11일 · 30건",
+  "subHidden": false,
+  "subVisible": true,
+  "errorText": null,
+  "retryVisible": null,
+  "cards": 30,
+  "consoleErrorsTotal": 0,
+  "recoveredCards": 30
+ },
+ "failStateNoCache": {
+  "subHidden": true,
+  "subVisible": false,
+  "subText": "이슈를 불러오는 중이에요",
+  "loadingSubtitleVisible": false,
+  "errorText": "이슈를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+  "retryVisible": true,
+  "retryText": "다시 시도",
+  "cards": 0,
+  "recoveredCards": 30
+ }
+}

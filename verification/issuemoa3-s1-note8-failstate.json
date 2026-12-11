@@ -1,0 +1,13 @@
+{
+ "fail": {
+  "subHidden": true,
+  "subVisible": false,
+  "subText": "이슈를 불러오는 중이에요",
+  "loadingSubtitleVisible": false,
+  "errorText": "이슈를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+  "retryVisible": true,
+  "retryText": "다시 시도",
+  "cards": 0
+ },
+ "recoveredCards": 30
+}

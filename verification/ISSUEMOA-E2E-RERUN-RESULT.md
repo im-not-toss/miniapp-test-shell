@@ -126,3 +126,19 @@
 
 - 결과 문서: `verification/ISSUEMOA-E2E-RERUN-RESULT.md` (이 문서)
 - 스크린샷·측정 JSON (`verification/`, `issuemoa2-*` 47건): S1 홈·reload, S2 스포츠, S3 상세·복귀(600/900), S4 게이트·광고 후·게이트 안드로이드 백, S6 10건 후, S7 원문 후·복귀, S8 reload 후, S9 캐시·오류·복구, S10 안드로이드 백(상세·루트·종료 후 adb 캡처), S11 360 에뮬레이션, S12 정보·방침 + 시나리오별 네트워크·콘솔 로그
+
+## S1 스팟 재확인 (3차, 2026-12-11 저녁) — 통과
+
+- 번들: `issuemoa.ait` deploymentId `01a26575-efb1-7439-89ba-e43be7a219a0`, SHA256 `aba8666f…c41ce` (대조 일치), 브랜치 `issuemoa/mvp` 커밋 `7239286f`. 기기: **노트8만**. 플립4는 adb 두절 상태라 미실행.
+- 방법: CDP 연결 뒤 번들 푸시 → 새 오리진(`http://127.0.0.1:39787`) 첫 로드 기준 측정. 실패 상태는 CDP `Network.setBlockedURLs`로 워커 차단 (WiFi·비행기 모드 일절 사용 안 함).
+
+| 항목 | 결과 |
+|---|---|
+| 콘솔 에러 (새 오리진 첫 로드) | **0건** — favicon 404 소실. `/favicon.ico` 200 2회 실측, 404 0건 (네트워크 로그 22건 전수 대조) |
+| 카드 렌더 | **30개** (푸시→첫 카드 4.5초는 푸시·셸 기동 오버헤드 포함, reload 기준 렌더 1,719ms로 3초 기준 통과) |
+| h1 상단 여백 | **16px** (h1 margin-top 0, `.wrap` padding-top 16px — 소스·실측 일치) |
+| 피드 실패 시 부제 숨김 | **통과** — 캐시 제거 후 차단·리로드 시 `#feed-sub` hidden, "불러오는 중이에요" 화면에 없음, 오류 문구 + `다시 시도` 버튼만 표시, 카드 0개. 차단 해제 후 30개 복구 |
+
+- 참고: 차단만 하고 캐시를 안 지우면 캐시 피드 30건이 표시된다 (2회 재시도 후 캐시 폴백 — 코드 정본 동작, S9 "캐시 있으면 표시"와 일치). 오류 상태 확인에는 캐시 제거가 필요하다.
+- 2차의 경미 결함 3건(favicon 404·h1 20px·실패 시 부제 잔류)이 모두 해소돼 S1은 부분에서 **통과**로 바뀐다. 셸 결함 없음, 코드 결함 없음.
+- 증거: `verification/issuemoa3-s1-note8-home.png`·`issuemoa3-s1-note8-reload.png`·`issuemoa3-s1-note8-error.png`·`issuemoa3-s1-note8-console.json`·`issuemoa3-s1-note8-measure.json`·`issuemoa3-s1-note8-failstate.json`
