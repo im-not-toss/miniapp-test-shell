@@ -1,0 +1,147 @@
+{
+ "c2": {
+  "cid": "sunrest_-4046880349392957269",
+  "slides": 2,
+  "before": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 2,
+   "hasDots": true,
+   "dotsOn": 0,
+   "dotCount": 2,
+   "count": "1/2",
+   "capOpen": false,
+   "igVisible": "0"
+  },
+  "after": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 2,
+   "hasDots": true,
+   "dotsOn": 1,
+   "dotCount": 2,
+   "count": "2/2",
+   "capOpen": false,
+   "igVisible": "1"
+  }
+ },
+ "c3": {
+  "cid": "jinucook-18098431541471932",
+  "slides": 3,
+  "before": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 3,
+   "hasDots": true,
+   "dotsOn": 0,
+   "dotCount": 3,
+   "count": "1/3",
+   "capOpen": false,
+   "igVisible": "0"
+  },
+  "after": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 3,
+   "hasDots": true,
+   "dotsOn": 1,
+   "dotCount": 3,
+   "count": "2/3",
+   "capOpen": false,
+   "igVisible": "1"
+  }
+ },
+ "c4": {
+  "cid": "hankki_ssok-17999821281104409",
+  "slides": 4,
+  "before": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 4,
+   "hasDots": true,
+   "dotsOn": 0,
+   "dotCount": 4,
+   "count": "1/4",
+   "capOpen": false,
+   "igVisible": "0"
+  },
+  "after": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 4,
+   "hasDots": true,
+   "dotsOn": 1,
+   "dotCount": 4,
+   "count": "2/4",
+   "capOpen": false,
+   "igVisible": "1"
+  }
+ },
+ "c10": {
+  "cid": "foryou_home87-18098500829441270",
+  "slides": 10,
+  "before": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 10,
+   "hasDots": true,
+   "dotsOn": 0,
+   "dotCount": 10,
+   "count": "1/10",
+   "capOpen": false,
+   "igVisible": "0"
+  },
+  "after": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 10,
+   "hasDots": true,
+   "dotsOn": 1,
+   "dotCount": 10,
+   "count": "2/10",
+   "capOpen": false,
+   "igVisible": "1"
+  }
+ },
+ "c17": {
+  "cid": "rmqdid-18102907871428453",
+  "slides": 17,
+  "before": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 17,
+   "hasDots": true,
+   "dotsOn": 0,
+   "dotCount": 10,
+   "count": "1/17",
+   "capOpen": false,
+   "igVisible": "0"
+  },
+  "after": {
+   "found": true,
+   "top": 0,
+   "bottom": 625,
+   "slides": 17,
+   "hasDots": true,
+   "dotsOn": 1,
+   "dotCount": 10,
+   "count": "2/17",
+   "capOpen": false,
+   "igVisible": "1"
+  }
+ },
+ "captionOpen": {
+  "dots": true,
+  "display": "none",
+  "capOpen": true
+ }
+}
