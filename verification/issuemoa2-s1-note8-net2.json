@@ -1,0 +1,51 @@
+[
+ {
+  "t": "req",
+  "url": "http://127.0.0.1:43093/index.html"
+ },
+ {
+  "t": "res",
+  "url": "http://127.0.0.1:43093/index.html",
+  "status": 200
+ },
+ {
+  "t": "req",
+  "url": "https://www.googletagmanager.com/gtag/js"
+ },
+ {
+  "t": "res",
+  "url": "https://www.googletagmanager.com/gtag/js",
+  "status": 200
+ },
+ {
+  "t": "req",
+  "url": "https://issuemoa.k45414254.workers.dev/api/config"
+ },
+ {
+  "t": "req",
+  "url": "https://issuemoa.k45414254.workers.dev/api/feed"
+ },
+ {
+  "t": "res",
+  "url": "https://issuemoa.k45414254.workers.dev/api/feed",
+  "status": 200
+ },
+ {
+  "t": "req",
+  "url": "https://www.google-analytics.com/g/collect"
+ },
+ {
+  "t": "res",
+  "url": "https://www.google-analytics.com/g/collect",
+  "status": 204
+ },
+ {
+  "t": "fail",
+  "errorText": "net::ERR_ABORTED"
+ },
+ {
+  "t": "res",
+  "url": "https://issuemoa.k45414254.workers.dev/api/config",
+  "status": 200
+ }
+]
