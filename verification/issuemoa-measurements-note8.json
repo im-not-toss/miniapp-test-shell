@@ -1,0 +1,83 @@
+{
+  "task": "issuemoa MVP E2E S1-S12, Note8 (SM-N950N, 127.0.0.1:15672)",
+  "at": "2026-12-11T22:24-22:46 KST (device clock ~10:24-10:46)",
+  "bundle": {
+    "path": "enghyu-site/toss-factory/issuemoa-ait/issuemoa.ait",
+    "deploymentId": "01a26527-4358-79dd-a435-4f4d325c792f",
+    "sha256": "9cfe058103547eb2ead124c1b7e2c8b23667c10094473738fa2309f36cf1dbb0",
+    "sdk": "3.9.0",
+    "appName": "issuemoa",
+    "shellOrigin": "http://127.0.0.1:42333",
+    "viewport_css": { "innerWidth": 411, "innerHeight": 508, "dpr": 2.625, "note": "innerHeight 508 is with shell log panel open; full WebView height larger" }
+  },
+  "server_vm_curl": {
+    "config": { "status": 200, "body": { "ads_enabled": false }, "acao_header": "absent" },
+    "feed": { "status": 200, "items": 30, "bytes": 22994, "time_s": 12.7, "acao_header": "absent", "note": "12.7s VM curl for 23KB is slow; cause not attributed (egress/proxy suspected). App has no fetch timeout." },
+    "feed_categories": { "entertainment": 15, "sports": 10, "economy": 5, "tech": 0, "culture": 0 },
+    "feed_ai_badges": 20
+  },
+  "feed_failure_cause": {
+    "verdict": "CORS blocked by server (Worker), code/server defect, NOT a shell defect",
+    "console_feed": "Access to fetch at 'https://issuemoa.k45414254.workers.dev/api/feed' from origin 'http://127.0.0.1:42333' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
+    "console_config": "same message for /api/config",
+    "page_probe": "in-page fetch(/api/feed) and fetch(/api/config) both -> TypeError: Failed to fetch",
+    "worker_code": "issuemoa-mvp/lib.js json() sets only Content-Type (+ETag/Cache-Control on feed); zero CORS handling in worker.js/lib.js (grep: no cors/Access-Control)",
+    "why_not_shell": "shell serves bundle on http://127.0.0.1:<port> (port stable 42333 this session); any cross-origin fetch needs server ACAO. Real Toss origin would also be cross-origin to workers.dev, so this blocks real Toss too unless Worker adds ACAO. Fix: Worker responses add Access-Control-Allow-Origin: * (per-run port rules out an allowlist).",
+    "retry": "Retry button re-fetches, fails identically (CORS events 5 -> 7 after one retry); deterministic, not transient.",
+    "server_healthy": "VM curl /api/feed 200 with 30 items; /api/config {\"ads_enabled\":false}"
+  },
+  "results_cold_start_official": {
+    "S1": "FAIL (cards 0, console CORS errors, error UI; h1 top 20px vs spec 16px; error settles ~2.5s)",
+    "S2": "NOT_RUN (feed load failure)",
+    "S3": "NOT_RUN (feed load failure)",
+    "S4": "NOT_RUN (feed load failure + server ads OFF)",
+    "S5": "NOT_RUN (gate unreachable)",
+    "S6": "NOT_RUN (feed load failure)",
+    "S7": "NOT_RUN (feed load failure)",
+    "S8": "NOT_RUN (feed load failure; notice renders only via applyFeed)",
+    "S9": "PARTIAL (error UI + retry + no infinite loading verified in CORS-failure state, same fetch-throw code path; cache branch verified via seed; true radio-off variant NOT_RUN, see note)",
+    "S10": "PARTIAL (list-root Android back -> shell home/exit OK; detail/gate Android back -> exits app, WebView history not driven (shell behavior); in-app history.back() detail->list OK, gate->close OK, privacy->list OK)",
+    "S11": "PASS at device width 411 (innerWidth 411 == scrollWidth 411, card width 379.4, right edge 395.4 < 411, overflow 0, clipping 0; note spec says 360x740 but this Note8 WebView is 411 CSS px wide)",
+    "S12": "PASS (info view in-app; privacy.html same WebView, title '개인정보처리방침 — 이슈모아'; delete-request contact@enghyu.com exposed; external jump 0; back returns to list)"
+  },
+  "results_supplementary_cache_seeded": {
+    "method": "No app/shell code changed. Real /api/feed JSON (VM curl) written to the app's own localStorage cache key issuemoa:feed-cache via CDP; reload renders via the app's designed cache-fallback path. Ads forced ON separately via the app's own localStorage key issuemoa:ads='1' (simulates /api/config ON, which is unreachable due to CORS). Labeled supplementary only.",
+    "S2": "PASS (sports 10 cards, all 30, chip state kept, scrollY 0 after chip tap; tech/culture 0 items -> empty-state text)",
+    "S3": "MIXED (detail renders: title/summary/note/related/original button OK; scroll restore FAIL: 600->0 and 900->0 at +100/+500/+1500ms after back; history.scrollRestoration='auto' (default) is the likely mechanism: browser restores list entry scroll 0 after popstate, overriding goList scrollTo)",
+    "S4": "PARTIAL (gate appears at 4th tap with ads forced ON: '기사 3개를 읽었어요' sheet; test-ad playback NOT verified: shell has no ad bridge (tossBridge undefined, 0 FullScreenAd lines in bridge log) so runAd fails fast -> fail-open; 7th tap not tested)",
+    "S5": "PARTIAL (fail-open verified in shell: toast '광고를 불러오지 못해 그대로 이어갈게요' once, detail opens, gate not consumed, opened stays 3; issuemoa_ad_result logging NOT verifiable in shell: logEvent needs tossBridgeCall which is absent, 0 issuemoa eventLog lines in bridge log tail 120)",
+    "S6": "PASS (10 opens, gate 0, counter +1 each: opened 3->12; bridge calls 0, corroborated by 0 FullScreenAd lines in bridge log)",
+    "S7": "PARTIAL (Device and AppsInToss.Device undefined in shell -> fallback: URL text shown + toast '브라우저로 열지 못했어요. 아래 주소를 복사해 주세요.'; external-browser open NOT verified in shell, needs real Toss Device.openURL)",
+    "S8": "PASS (notice visible on first cache render; dismiss sets issuemoa:notice-seen=1; same-origin reload keeps it hidden; badges 20/20 ai cards; note: shell origin port stayed 42333 this session so the port-change reset was not observed)",
+    "S9_cache_branch": "PASS (seeded cache renders 30 cards after fetch failure; error path settles on error UI, no infinite loading)"
+  },
+  "s9_offline_note": "No WiFi/airplane toggle was used on Note8 (Flip4 adb loss via Tailscale/WiFi demonstrated). True radio-off variant NOT_RUN for that reason. CDP network emulation was also not used; verdict rests on (a) the identical fetch-failure code path already exercised by CORS.",
+  "shell_quirks_observed": [
+    "adb keyevent 4 (Android back) exits the app to shell home (closeView) from any view; it does not drive WebView history. App popstate handling itself works (history.back() evals).",
+    "Page.captureScreenshot hangs/times out while the WebView is backgrounded (occluded renderer); adb screencap still works. This hung one probe script (B3a) for ~340s; DOM state was unaffected.",
+    "Shell log panel shrinks WebView viewport height (508 CSS px with panel open).",
+    "Shell has no tossBridge/tossBridgeCall/Device: ad bridge and eventLog are no-ops; S4 ad playback and S5 ad_result logging cannot be verified in the shell."
+  },
+  "evidence": [
+    "verification/issuemoa-s1-note8-home.png (pre-existing cold-start error screen)",
+    "verification/issuemoa-s1-note8-retry.png (CDP shot, error after retry)",
+    "verification/issuemoa-s1-note8-cache-feed.png (cache-seeded feed, 30 cards)",
+    "verification/issuemoa-s2-note8-sports.png (sports chip, 10 cards)",
+    "verification/issuemoa-s3-note8-detail.png (detail view)",
+    "verification/issuemoa-s4-note8-gate.png (gate bottom sheet, foreground adb shot)",
+    "verification/issuemoa-s7-note8-after-openurl.png (detail after openURL fallback)",
+    "verification/issuemoa-s7-note8-detail-after.png (CDP shot, detail)",
+    "verification/issuemoa-s10-note8-after-back.png (shell home after list-root back key, 10:29)",
+    "verification/issuemoa-s10-note8-detail-back.png (shell home after back key with gate open, 10:44)",
+    "verification/issuemoa-s12-note8-info.png (info view)",
+    "verification/issuemoa-s12-note8-privacy.png (privacy.html in-app)",
+    "verification/issuemoa-measurements-note8.json (this file)",
+    "console/network excerpts: /tmp/cdp-issuemoa.json (CDP log events incl. verbatim CORS errors)"
+  ],
+  "not_tested": [
+    "S4 7th-tap gate (same code path as 4th; skipped)",
+    "Real test-ad playback (needs Toss ad bridge, absent in shell)",
+    "Real Device.openURL external browser (needs Toss, absent in shell)",
+    "S9 true radio-off (WiFi/airplane) variant (blocked: adb tunnel loss, Flip4 precedent)"
+  ]
+}
