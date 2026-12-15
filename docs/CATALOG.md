@@ -35,8 +35,7 @@
   (페이로드 boolean), safeAreaInsetsChange는 인셋 실변경 때 재발화.
 - navigationAccessoryEvent는 공식 TdsEvent 계약으로 확인해 3-37에 등재.
 
-실동작화 (2026-12-09, 커밋 f36c457·7285c79·566edf8·b5062f5, 상세는
-verification/REALIZE-041-RESULT.md):
+실동작화 (2026-12-09, 로컬 실기기 검증 기록 기준):
 - 1-07 share·3-21 shareViralCampaign — 시스템 공유 시트(ACTION_SEND)로 교체,
   양 기기에서 실제 대상 전송 확인.
 - 3-05 getAnonymousKey·3-32 getUserKeyForGame — 로컬 난수 해시 생성·
@@ -50,8 +49,8 @@ verification/REALIZE-041-RESULT.md):
   3-24 requestNotificationAgreement — 실 런타임 알림 권한 요청 결과로
   newAgreement/alreadyAgreed/agreementRejected 매핑.
 - 재판정 총계 갱신: 실동작 55 · 목업 39 · 로그만 3 · 부분 0 · 미구현 0.
-  목업 유지 31건(광고·로그 계약·서버/계정/결제)과 경계 8건은
-  verification/REALIZE-CLASSIFICATION.md 참조.
+  목업 유지 31건(광고·로그 계약·서버/계정/결제)과 경계 8건은 아래 본문의
+  행별 셸 구현 상태와 경계 주석을 참조.
 
 아래 본문의 행별 "셸 구현 상태" 열은 2단계 시점 기록이라 현행과
 어긋나는 행이 많다. 현행 상태는 BridgeRouter.java의 dispatch가 정본이다.

@@ -3,3 +3,15 @@ android/*.apk
 android/*.apk.idsig
 android/keystore.jks
 node_modules/
+
+# Local run evidence, device captures and app bundles stay out of the repository.
+verification/
+.artifacts/
+design-mockup/
+files/profile.json
+*.ait
+*.jks
+*.keystore
+
+# Deployment-specific scrub patterns (see tools/scrub-check.sh).
+.scrub-extra.txt

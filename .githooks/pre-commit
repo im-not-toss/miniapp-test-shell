@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# pre-commit hook — refuse a commit that would add personal data, run evidence
+# dumps, app bundles, signing material, or an internal identifier.
+#
+# Enable once per clone:
+#     git config core.hooksPath .githooks
+#
+# Bypassing with `git commit --no-verify` is a deliberate act; CI runs the same
+# check on every push and pull request, so a bypass still fails there.
+set -u
+ROOT="$(git rev-parse --show-toplevel)"
+exec "$ROOT/tools/scrub-check.sh" --staged

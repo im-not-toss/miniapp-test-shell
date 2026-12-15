@@ -2,7 +2,7 @@
 // 브릿지 왕복을 확인한다. 사용법: node verify-device.mjs <adbSerial> <label> <cdpPort>
 // 예: node verify-device.mjs <adb-serial> mydevice 9311
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 
 const ADB = process.env.ADB || 'adb';
 const [serial, label, port] = process.argv.slice(2);
@@ -10,7 +10,10 @@ if (!serial || !label || !port) {
   console.error('usage: node verify-device.mjs <serial> <label> <port>');
   process.exit(2);
 }
-const outDir = new URL('../verification/', import.meta.url).pathname;
+// Run evidence is local only: .artifacts/ is git-ignored (see .gitignore) and
+// the scrub gate refuses it if it is ever added by force.
+const outDir = new URL('../.artifacts/', import.meta.url).pathname;
+mkdirSync(outDir, { recursive: true });
 
 function adb(...args) {
   return execFileSync(ADB, ['-s', serial, ...args], { encoding: 'utf8', timeout: 30000 }).trim();
