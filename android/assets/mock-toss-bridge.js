@@ -12,7 +12,12 @@
  * - 셸→페이지 이벤트: 같은 emitter의 "postMessage/appsInTossEvent" 채널로
  *   envelope {subscriptionId, kind:"event"|"error", payload} 전달.
  *
- * 이 파일은 셸이 페이지 스크립트보다 먼저(<head> 직후 부트스트랩) 주입한다.
+ * 주입 시점 (모드별):
+ * - 번들 모드: 셸 서버가 서빙하는 HTML의 <head> 직후에 부트스트랩
+ *   스크립트로 넣어 페이지 스크립트보다 먼저 실행된다.
+ * - URL 직접 로드 모드: onPageStarted 때 evaluateJavascript로
+ *   best-effort 주입이라 페이지 스크립트와 경합할 수 있다.
+ *   먼저 실행된다는 보장은 번들 모드에만 해당한다.
  * 실호스트가 이미 tossBridge를 정의한 환경에서는 아무것도 하지 않는다.
  * window.__shellMockBridge = true 로 목업임을 표시한다.
  *

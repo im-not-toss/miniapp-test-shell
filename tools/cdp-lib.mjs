@@ -30,14 +30,34 @@ export async function connectCdp(serial, port, urlMatch) {
   let seq = 0;
   const pending = new Map();
   const events = [];
+  // send() 타임아웃: 응답이 안 오면 30초 뒤 거부한다 (evaluate의
+  // 크롬 쪽 20초 타임아웃보다 여유를 둔다). 소켓이 죽으면 onclose가
+  // 남은 pending을 전부 거부한다 — 무제한 대기를 막는다.
+  const SEND_TIMEOUT_MS = 30000;
   ws.onmessage = (m) => {
     const msg = JSON.parse(m.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(p.timer);
+      p.resolve(msg);
+    }
     else if (msg.method) events.push(msg);
   };
-  const send = (method, params = {}) => new Promise((resolve) => {
+  ws.onclose = () => {
+    for (const p of pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('cdp websocket closed'));
+    }
+    pending.clear();
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++seq;
-    pending.set(id, resolve);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('cdp send timed out: ' + method));
+    }, SEND_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async (expr) => {

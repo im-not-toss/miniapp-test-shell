@@ -66,10 +66,13 @@ that control plane, for a human who happens to be holding the device.
   callbacks, hardware back/home events, `closeView`, environment constants,
   and app globals.
 - A mock tossBridge shim (`android/assets/mock-toss-bridge.js`) injected
-  before page load: it adds `window.tossBridge()` /
-  `window.tossBridgeCall()` on top of the bridge channel, so pages that call
-  the host bridge directly (instead of the web-framework SDK) can run in the
-  shell. It is a mock: no real ad is served, no event log is uploaded.
+  into the page bootstrap: bundle mode inserts it as the first script in
+  `<head>`, so it runs before page scripts; URL direct-load mode injects it
+  best-effort on page start, so it can race page scripts. It adds
+  `window.tossBridge()` / `window.tossBridgeCall()` on top of the bridge
+  channel, so pages that call the host bridge directly (instead of the
+  web-framework SDK) can run in the shell. It is a mock: no real ad is
+  served, no event log is uploaded.
   Ad load/show outcomes (`loaded`/`failed`/`1005`, `shown`/`failed`/`1005`)
   and the `isLoad/isShowFullScreenAdSupported` constants are driven by the
   mock profile, and `eventLog` calls are recorded in memory (cap 500) for

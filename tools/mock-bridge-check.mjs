@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 // mock-bridge-check.mjs — 모의 tossBridge 노드 검증 (실기기 없이).
-// 두 단계:
+// 세 단계:
 //  A. 심 계약: android/assets/mock-toss-bridge.js를 vm에서 돌려
 //     tossBridgeCall 왕복·에러 복원·구독 라우팅을 대조한다.
 //  B. 앱 분기: 실제 예시 앱 dist 스크립트를 가짜 DOM + 모의 브릿지 +
 //     BridgeRouter와 같은 결과 분기를 내는 스크립트 호스트 위에서 돌려
 //     S4/S5 로직 경로(광고 결과별 fail-open·토스트·eventLog)를 대조한다.
+//  C. eventLog 상한: BridgeRouter(MAX_EVENT_LOG=500)와 같은
+//     오래된 것부터 버리는 상한을 스크립트 호스트 거울에 적용해
+//     501건 중 처음 1건이 버려지고 최신 500건만 남는지 대조한다.
+//     (실 Java 검증은 tools/mock-bridge-app-check.mjs의
+//     eventlog-eviction 케이스가 실기기에서 한다.)
 //
 // 사용: node tools/mock-bridge-check.mjs
 // 성공하면 "MOCK BRIDGE OK (A n/n, B n/n)"를 찍고 0으로 끝나고,
@@ -204,6 +209,10 @@ function makeScriptedHost(sandbox, profile) {
       if (method === 'eventLog') {
         const a = (args && args[0]) || {};
         eventLogs.push({ log_name: a.log_name, log_type: a.log_type, params: a.params || {} });
+        // BridgeRouter 거울: MAX_EVENT_LOG=500, 넘으면 오래된 것부터 버린다
+        // (BridgeRouter.java eventLog 분기). Part B 케이스는 몇 건만 보내서
+        // 상한에 안 닿고, Part C가 501건으로 검증한다.
+        while (eventLogs.length > 500) eventLogs.shift();
         respond(null, false);
         return;
       }
@@ -374,8 +383,33 @@ async function partB() {
   }
 }
 
+async function partC() {
+  console.log('C. eventLog cap 500 eviction (BridgeRouter mirror)');
+  const sandbox = {
+    console,
+    window: null,
+    ReactNativeWebView: { postMessage: () => {} },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(SHIM, sandbox, { filename: 'mock-toss-bridge.js' });
+  const host = makeScriptedHost(sandbox, { loadOutcome: 'loaded', showOutcome: 'shown' });
+  for (let i = 0; i <= 500; i++) {
+    await sandbox.tossBridgeCall('eventLog',
+      [{ log_name: 'evict', log_type: 'event', params: { i } }]);
+  }
+  const idx = host.eventLogs.map((e) => e.params.i);
+  check('501 eventLogs -> 500 kept', host.eventLogs.length === 500,
+    `len=${host.eventLogs.length}`);
+  check('oldest (i=0) evicted', idx[0] === 1, `first=${idx[0]}`);
+  check('newest (i=500) kept, order kept',
+    idx[499] === 500 && idx.every((v, k) => v === k + 1), `last=${idx[499]}`);
+}
+
 await partA();
 await partB();
+await partC();
 if (failures) {
   console.error(`MOCK BRIDGE FAIL (${failures} failure(s))`);
   process.exit(1);

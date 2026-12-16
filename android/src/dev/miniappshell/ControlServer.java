@@ -369,7 +369,9 @@ public class ControlServer {
                 new JSONObject(), new String[]{}));
         tools.put(tool("console_call",
                 "공식 콘솔 MCP(ait-console) 도구를 저장된 인가로 프록시 호출한다. "
-                        + "범위: 업로드(bundle_upload 등)·테스트 푸시·검토 신청·지표까지. "
+                        + "범위: 업로드(bundle_upload 등)·테스트 푸시(bundle_test_push, privateLink 반환)·"
+                        + "검토 신청(bundle_submit_review)·상태 조회·지표 조회(core_metric_details)까지. "
+                        + "지표 등록·수정은 콘솔 웹 전용이다. "
                         + "최종 출시는 웹 콘솔 전용이라 이 도구로 하지 않는다.",
                 new JSONObject()
                         .put("name", strProp("콘솔 MCP 도구 이름"))

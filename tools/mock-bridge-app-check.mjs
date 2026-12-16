@@ -7,6 +7,8 @@
 // 게이트는 opened 횟수가 탭 시점에 3의 배수일 때 열리므로(3회 열람 뒤 4번째 탭),
 // 0부터 시작해야 4번째 탭에서 게이트가 열린다. sessionStorage는 번들 재푸시에도
 // 유지되므로 케이스마다 0으로 되돌리고 새로고침한다.
+// 마지막에 eventlog-eviction 케이스: eventLog 501건을 보내 상한 500건에서
+// 오래된 1건(i=0)이 버려지고 최신 500건(i=1..500)이 순서대로 남는지 대조한다.
 //
 // 사용:
 //   ADB=~/workspace/tools/platform-tools/adb \
@@ -177,11 +179,57 @@ async function runCase(c) {
   }
 }
 
+async function runEviction() {
+  console.log('case: eventlog-eviction');
+  await ensureRunning();
+  await shellctl('event-log-clear');
+  await shellctl('push', AIT);
+  for (let i = 0; i < 30; i++) {
+    const st = await shellctl('status');
+    if (st.bundleLoaded) break;
+    if (i === 29) throw new Error('bundle did not load (status.bundleLoaded=false)');
+    await sleep(1000);
+  }
+  const { ws, evaluate } = await connectCdp(DEVICE, CDP_PORT, 'index.html');
+  try {
+    const mock = await evaluate(`window.__shellMockBridge === true`);
+    check('eventlog-eviction — mock bridge injected in WebView', mock === true,
+      `mock=${mock}`);
+    // 501건 eventLog를 10건씩 끊어 순차 await로 보낸다.
+    // 실측(테스트 기기 A, 2026-12-16): eventLog 왕복이 건당 약 0.4~0.9초라
+    // 100건 병렬은 브릿지 경합으로 30초를 넘겨 타임아웃된다.
+    // 10건씩 순차면 청크당 약 4~9초로 evaluate 20초·send 30초 안에 든다.
+    // 51회 evaluate로 약 4~5분 걸린다.
+    for (let base = 0; base <= 500; base += 10) {
+      const end = Math.min(base + 10, 501);
+      await evaluate(`(async () => {
+        for (let i = ${base}; i < ${end}; i++) {
+          await window.tossBridgeCall('eventLog',
+            [{ log_name: 'evict-test', log_type: 'event', params: { i } }]);
+        }
+        return 'done';
+      })()`);
+    }
+    const logs = await shellctl('event-log', '--name', 'evict-test');
+    const events = logs.events || [];
+    const idx = events.map((e) => e.params && e.params.i);
+    check('eventlog-eviction — 500 records kept', events.length === 500,
+      `len=${events.length}`);
+    check('eventlog-eviction — oldest (i=0) evicted', idx[0] === 1, `first=${idx[0]}`);
+    check('eventlog-eviction — newest (i=500) kept, order kept',
+      idx[499] === 500 && idx.every((v, k) => v === k + 1), `last=${idx[499]}`);
+  } finally {
+    try { ws.close(); } catch {}
+  }
+}
+
 try {
   for (const c of CASES) {
     try { await runCase(c); }
     catch (e) { failures++; console.error(`  FAIL ${c.name} — ${e.message}`); }
   }
+  try { await runEviction(); }
+  catch (e) { failures++; console.error(`  FAIL eventlog-eviction — ${e.message}`); }
 } finally {
   // 프로필을 기본값으로 되돌린다 (다음 실행·수동 테스트 오염 방지).
   try {
@@ -197,4 +245,4 @@ if (failures) {
   console.error(`ISSUEMOA MOCK BRIDGE FAIL (${failures} failure(s))`);
   process.exit(1);
 }
-console.log(`ISSUEMOA MOCK BRIDGE OK (${CASES.length}/${CASES.length} cases)`);
+console.log(`ISSUEMOA MOCK BRIDGE OK (${CASES.length + 1}/${CASES.length + 1} cases)`);

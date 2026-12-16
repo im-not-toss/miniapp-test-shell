@@ -38,8 +38,14 @@ import java.util.Iterator;
  *   브라우저에서 본인이 로그인·동의한 결과(인가 코드)만 기기 안에서 교환한다.
  * - 토큰은 앱 전용 내부 저장소(files/console-auth.json)에만 보관한다.
  *   프로필(profile.json)·브릿지 로그·번들 어디에도 쓰지 않는다.
- * - 이 인가로 닿는 범위는 공식 콘솔 MCP 도구(업로드·테스트 푸시·검토 신청·지표)
- *   까지다. 최종 출시 같은 웹 전용 행위는 이 연결의 범위에 넣지 않는다.
+ * - 이 인가로 닿는 범위는 공식 콘솔 MCP 도구까지다 (하네스 문서 대조,
+ *   2026-12-16: 업로드 miniapp_create/bundle_upload/bundle_upload_complete,
+ *   테스트 푸시 bundle_test_push(privateLink 반환), 검토 신청
+ *   bundle_submit_review, 상태 조회 miniapp_get_status/bundle_list 등,
+ *   지표 조회 core_metric_details. 지표 등록·수정은 콘솔 웹 전용이라
+ *   MCP 도구로 하지 않는다. 최종 출시 같은 웹 전용 행위는 이 연결의
+ *   범위에 넣지 않는다. 라이브 도구 목록 실측은 인가 토큰이 필요해
+ *   이 코드에서는 하지 않았다 — tools/list는 무인가 401을 돌려준다.)
  */
 public class ConsoleAuth {
 
@@ -80,8 +86,9 @@ public class ConsoleAuth {
             o.put("expiresAt", expiresAtMs);
             o.put("scope", scope);
             o.put("expired", isConnected() && System.currentTimeMillis() > expiresAtMs);
-            o.put("scopeNote", "공식 콘솔 MCP 도구(업로드·테스트 푸시·검토 신청·지표)까지. "
-                    + "최종 출시는 웹 콘솔 전용이라 이 연결의 범위 밖이다.");
+            o.put("scopeNote", "공식 콘솔 MCP 도구(업로드·테스트 푸시(bundle_test_push)·"
+                    + "검토 신청(bundle_submit_review)·상태 조회·지표 조회(core_metric_details))까지. "
+                    + "지표 등록·수정은 콘솔 웹 전용이고, 최종 출시도 웹 콘솔 전용이라 이 연결의 범위 밖이다.");
             return o;
         } catch (Exception e) {
             return new JSONObject();
