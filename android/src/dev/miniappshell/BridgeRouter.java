@@ -23,6 +23,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -143,6 +144,9 @@ public class BridgeRouter {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, Subscription> subscriptions = new HashMap<>();
     private final AtomicInteger orderSeq = new AtomicInteger(0);
+    // eventLog 인메모리 기록 (모의 tossBridge S5 대조용). 전송하지 않는다.
+    private final List<JSONObject> eventLogRecords = new ArrayList<>();
+    private static final int MAX_EVENT_LOG = 500;
     // IAP 목업 주문 상태: orderId -> 주문 JSON. 지급 전(pending)과 완료(completed)를 가른다.
     private final Map<String, JSONObject> pendingOrders = new HashMap<>();
     private final Map<String, JSONObject> completedOrders = new HashMap<>();
@@ -290,6 +294,26 @@ public class BridgeRouter {
         fireEventRaw(sub, payload == null ? "null" : payload.toString());
     }
 
+    /** 인메모리 eventLog 기록을 돌려준다. logName이 비어 있지 않으면 그 이름만 거른다. */
+    public JSONArray eventLogSnapshot(String logName) {
+        JSONArray arr = new JSONArray();
+        synchronized (eventLogRecords) {
+            for (JSONObject rec : eventLogRecords) {
+                if (logName != null && !logName.isEmpty()
+                        && !logName.equals(rec.optString("log_name", ""))) continue;
+                arr.put(rec);
+            }
+        }
+        return arr;
+    }
+
+    /** 인메모리 eventLog 기록을 비운다. 브릿지 로그 파일은 지우지 않는다. */
+    public void clearEventLog() {
+        synchronized (eventLogRecords) {
+            eventLogRecords.clear();
+        }
+    }
+
     private void fireEventRaw(Subscription sub, String payloadJson) {
         try {
             JSONObject env = new JSONObject();
@@ -336,11 +360,31 @@ public class BridgeRouter {
                 respond(bridgeId, method, eventId, "null", false);
                 break;
             }
-            case "eventLog":
+            case "eventLog": {
                 // Analytics.log/screen/impression/click 4건이 전부 이 와이어로 온다.
                 // sandbox 정본 거동대로 전송 없이 로그에만 적재한다 (명세 3.1).
+                // S5 대조용으로 페이로드를 인메모리에도 기록한다 (get_event_log).
+                if (arg0 != null) {
+                    try {
+                        JSONObject rec = new JSONObject();
+                        rec.put("ts", System.currentTimeMillis());
+                        rec.put("log_name", arg0.optString("log_name", ""));
+                        rec.put("log_type", arg0.optString("log_type", ""));
+                        JSONObject params = arg0.optJSONObject("params");
+                        rec.put("params", params == null ? new JSONObject() : params);
+                        synchronized (eventLogRecords) {
+                            eventLogRecords.add(rec);
+                            while (eventLogRecords.size() > MAX_EVENT_LOG) {
+                                eventLogRecords.remove(0);
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    log.add("in", "eventLog", arg0.toString());
+                }
                 respond(bridgeId, method, eventId, "null", false);
                 break;
+            }
             case "saveBase64Data": {
                 if (arg0 == null) {
                     respondError(bridgeId, method, eventId, "saveBase64Data: missing params");
@@ -963,6 +1007,26 @@ public class BridgeRouter {
     private void onSubscribed(Subscription sub) {
         switch (sub.method) {
             case "loadFullScreenAd": {
+                // 결과 주입 (프로필 adLoadOutcome):
+                // failed → 에러 envelope (앱 onError → 로드 실패),
+                // 1005 → code 1005 이벤트 (앱 1005 분기),
+                // 그 외(loaded) → 기존 loaded 발화.
+                final String outcome = profile.adLoadOutcome;
+                if ("failed".equals(outcome)) {
+                    handler.postDelayed(() -> {
+                        if (!subscriptions.containsKey(sub.id)) return;
+                        fireAdError(sub, "AD_LOAD_FAILED",
+                                "shell mock: load failed (adLoadOutcome=failed)");
+                    }, profile.adLoadDelayMs);
+                    break;
+                }
+                if ("1005".equals(outcome)) {
+                    handler.postDelayed(() -> {
+                        if (!subscriptions.containsKey(sub.id)) return;
+                        fireAdCodeEvent(sub, "1005");
+                    }, profile.adLoadDelayMs);
+                    break;
+                }
                 handler.postDelayed(() -> {
                     if (!subscriptions.containsKey(sub.id)) return;
                     try {
@@ -975,6 +1039,23 @@ public class BridgeRouter {
                 break;
             }
             case "showFullScreenAd": {
+                // 결과 주입 (프로필 adShowOutcome):
+                // failed → failedToShow 이벤트 (가짜 광고를 띄우지 않는다),
+                // 1005 → code 1005 이벤트, 그 외(shown) → 기존 노출 흐름.
+                if ("failed".equals(profile.adShowOutcome)) {
+                    handler.post(() -> {
+                        if (!subscriptions.containsKey(sub.id)) return;
+                        fireAdEvent(sub, "failedToShow");
+                    });
+                    break;
+                }
+                if ("1005".equals(profile.adShowOutcome)) {
+                    handler.post(() -> {
+                        if (!subscriptions.containsKey(sub.id)) return;
+                        fireAdCodeEvent(sub, "1005");
+                    });
+                    break;
+                }
                 String adGroupId = sub.params != null ? sub.params.optString("adGroupId", "") : "";
                 handler.post(() -> {
                     fireAdEvent(sub, "show");
@@ -989,6 +1070,20 @@ public class BridgeRouter {
                 break;
             }
             case "showAppsInTossAdmob": {
+                if ("failed".equals(profile.adShowOutcome)) {
+                    handler.post(() -> {
+                        if (!subscriptions.containsKey(sub.id)) return;
+                        fireAdEvent(sub, "failedToShow");
+                    });
+                    break;
+                }
+                if ("1005".equals(profile.adShowOutcome)) {
+                    handler.post(() -> {
+                        if (!subscriptions.containsKey(sub.id)) return;
+                        fireAdCodeEvent(sub, "1005");
+                    });
+                    break;
+                }
                 String adGroupId = sub.params != null ? sub.params.optString("adGroupId", "") : "";
                 handler.post(() -> {
                     fireAdEvent(sub, "show");
@@ -1136,6 +1231,40 @@ public class BridgeRouter {
                 data.put("unitAmount", 1);
                 payload.put("data", data);
             }
+            fireEvent(sub, payload);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 에러 envelope 발화 — 구독의 onError 경로를 탄다. 로드 실패 주입용.
+     * SDK 타입 정본(LoadFullScreenAdEvent)에는 loaded만 있고 로드 실패는
+     * onError 경로라, 이벤트가 아니라 kind:"error"로 보낸다. */
+    private void fireAdError(Subscription sub, String code, String message) {
+        if (!subscriptions.containsKey(sub.id)) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("code", code);
+            payload.put("message", message);
+            JSONObject env = new JSONObject();
+            env.put("subscriptionId", sub.id);
+            env.put("kind", "error");
+            env.put("payload", payload);
+            log.add("event", sub.method, "error:" + code);
+            host.emitToPage(sub.bridgeId, "postMessage/appsInTossEvent", env.toString(), false);
+        } catch (Exception e) {
+            log.add("host", "fire-error", String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** code를 단 이벤트 발화 — 앱의 adErrorCode 분기(1005) 주입용.
+     * SDK 타입에는 1005 이벤트가 정의돼 있지 않아, 앱이 code 필드로
+     * 1005를 읽는 형태 그대로 목업 이벤트를 보낸다. */
+    private void fireAdCodeEvent(Subscription sub, String code) {
+        if (!subscriptions.containsKey(sub.id)) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("type", "failed");
+            payload.put("code", code);
             fireEvent(sub, payload);
         } catch (Exception ignored) {
         }

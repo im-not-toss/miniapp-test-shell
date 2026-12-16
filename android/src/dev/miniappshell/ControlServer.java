@@ -48,6 +48,15 @@ public class ControlServer {
 
         JSONObject probeDump() throws Exception;
 
+        /** 인메모리 eventLog 기록을 돌려준다 (tail·log_name 필터). */
+        JSONArray eventLogLines(int tail, String logName) throws Exception;
+
+        /** 인메모리 eventLog 기록을 비운다. */
+        JSONObject clearEventLog() throws Exception;
+
+        /** 광고 목업 프로필 패치 (허용 키만 받는다). */
+        JSONObject setProfilePatch(JSONObject patch) throws Exception;
+
         /** 내장 케이스를 실행해 {cases:[{id, pass, detail}]}를 돌려준다. */
         JSONObject runTestCases(JSONArray caseIds) throws Exception;
 
@@ -318,6 +327,25 @@ public class ControlServer {
                 new JSONObject().put("tail", new JSONObject()
                         .put("type", "integer").put("description", "마지막 N줄 (선택)")),
                 new String[]{}));
+        tools.put(tool("get_event_log",
+                "인메모리 eventLog 기록을 회수한다. S5 대조용: 앱이 보낸 eventLog"
+                        + " 페이로드를 log_name으로 거를 수 있다. 전송은 하지 않는다.",
+                new JSONObject()
+                        .put("tail", new JSONObject()
+                                .put("type", "integer").put("description", "마지막 N건 (선택)"))
+                        .put("log_name", strProp("log_name 필터 (선택)")),
+                new String[]{}));
+        tools.put(tool("clear_event_log",
+                "인메모리 eventLog 기록을 비운다. 브릿지 로그 파일은 지우지 않는다.",
+                new JSONObject(), new String[]{}));
+        tools.put(tool("set_profile",
+                "광고 목업 프로필을 바꾼다. 허용 키: adLoadOutcome(loaded|failed|1005),"
+                        + " adShowOutcome(shown|failed|1005), adLoadSupported/adShowSupported"
+                        + " (boolean), adLoadDelayMs/adShowDurationMs (ms), adReward (boolean)."
+                        + " 다음 구독부터 적용되고 profile.json에 저장된다.",
+                new JSONObject().put("patch", new JSONObject()
+                        .put("type", "object").put("description", "바꿀 광고 목업 필드")),
+                new String[]{"patch"}));
         tools.put(tool("get_probe_dump",
                 "기기·웹뷰 환경 지문(모델·OS·WebView 버전·화면·SafeArea·UA)을 JSON으로 돌려준다.",
                 new JSONObject(), new String[]{}));
@@ -406,6 +434,22 @@ public class ControlServer {
             case "get_probe_dump":
                 payload = handler.probeDump();
                 break;
+            case "get_event_log": {
+                JSONObject o = new JSONObject();
+                o.put("events", handler.eventLogLines(args.optInt("tail", 0),
+                        args.optString("log_name", "")));
+                payload = o;
+                break;
+            }
+            case "clear_event_log":
+                payload = handler.clearEventLog();
+                break;
+            case "set_profile": {
+                JSONObject patch = args.optJSONObject("patch");
+                if (patch == null) throw new ToolException("patch is required");
+                payload = handler.setProfilePatch(patch);
+                break;
+            }
             case "run_test_cases": {
                 JSONArray ids = args.optJSONArray("cases");
                 payload = handler.runTestCases(ids != null ? ids : new JSONArray());

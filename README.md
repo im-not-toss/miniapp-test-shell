@@ -65,6 +65,15 @@ that control plane, for a human who happens to be holding the device.
   link/panel mocks, banner and full-screen ad mocks with contract-ordered
   callbacks, hardware back/home events, `closeView`, environment constants,
   and app globals.
+- A mock tossBridge shim (`android/assets/mock-toss-bridge.js`) injected
+  before page load: it adds `window.tossBridge()` /
+  `window.tossBridgeCall()` on top of the bridge channel, so pages that call
+  the host bridge directly (instead of the web-framework SDK) can run in the
+  shell. It is a mock: no real ad is served, no event log is uploaded.
+  Ad load/show outcomes (`loaded`/`failed`/`1005`, `shown`/`failed`/`1005`)
+  and the `isLoad/isShowFullScreenAdSupported` constants are driven by the
+  mock profile, and `eventLog` calls are recorded in memory (cap 500) for
+  test comparison via `get_event_log`.
 - A mock profile (`profile.json` in the app data directory): device/group
   ids, host app version, ad timing/reward behaviour, and the share-link
   prefix are data, not code.
@@ -98,6 +107,9 @@ bundled CLI) drives the phone directly — no middleware, no screen scraping.
   | `run_bundle` | Run a bundle already on the device (or re-run the last one) |
   | `get_status` | Shell state: loaded bundle, bridge call count, server origin |
   | `get_bridge_log` | Bridge call log tail (JSON lines) |
+  | `get_event_log` | In-memory `eventLog` records (tail, optional `log_name` filter) — the mock tossBridge record, not the real host log |
+  | `clear_event_log` | Clear the in-memory `eventLog` records |
+  | `set_profile` | Patch the mock profile (`adLoadOutcome`, `adShowOutcome`, `adLoadSupported`, `adShowSupported`, `adLoadDelayMs`, `adShowDurationMs`, `adReward`); applies to the next ad subscription, constants to the next page load |
   | `get_probe_dump` | Device/WebView/screen/safe-area probe dump |
   | `run_test_cases` | Run built-in cases (probe, storage/clipboard round-trips, network status) and return pass/fail per case |
   | `console_auth_start` | Start the console OAuth flow in the app (Custom Tab) |
@@ -199,6 +211,11 @@ default and is deliberately narrow:
 - Server/account-backed features (login sessions, real ad delivery, real
   payments, real reward grants) are reproduced only up to the call contract
   and the app-side flow, as mocks. The catalog marks each one.
+- The mock tossBridge covers only the app-side flow: a real ad is never
+  served, `eventLog` is recorded in memory only and never uploaded, and the
+  1005 case is injected as a code-bearing event (`{type:'failed',code:'1005'}`)
+  whose shape against the real host is unverified. Real ad delivery, real
+  event-log upload, and console test-push receipt still need the real host.
 
 ## License
 

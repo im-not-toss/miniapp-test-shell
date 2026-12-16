@@ -21,7 +21,12 @@ export async function connectCdp(serial, port, urlMatch) {
     || targets.find((t) => t.type === 'page');
   if (!page) throw new Error('no page target: ' + JSON.stringify(targets.map(t => t.url)));
   const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  // 무제한 대기를 막는다: 열리지 않으면 15초 뒤 실패로 끝낸다.
+  await new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error('cdp websocket open timed out')), 15000);
+    ws.onopen = () => { clearTimeout(timer); res(); };
+    ws.onerror = (e) => { clearTimeout(timer); rej(e); };
+  });
   let seq = 0;
   const pending = new Map();
   const events = [];
@@ -36,7 +41,7 @@ export async function connectCdp(serial, port, urlMatch) {
     ws.send(JSON.stringify({ id, method, params }));
   });
   const evaluate = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, timeout: 20000 });
     if (r.result?.exceptionDetails) {
       throw new Error('eval failed: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300));
     }

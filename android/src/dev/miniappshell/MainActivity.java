@@ -67,8 +67,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 미니앱 테스트 셸 — 명세(miniapp-test-shell-spec-2026-12-05) 구현.
- * 시스템 웹뷰 + 호스트 주입(__appsInTossConstants·__appsInToss) + 브릿지 라우터로
- * 토스 미니앱 환경을 재현한다. 콘솔 테스트 푸시 수신은 범위 밖이다 (명세 0절).
+ * 시스템 웹뷰 + 호스트 주입(__appsInTossConstants·__appsInToss·모의 tossBridge)
+ * + 브릿지 라우터로 토스 미니앱 환경을 재현한다. 콘솔 테스트 푸시 수신은 범위 밖이다 (명세 0절).
  *
  * 화면은 단축어 문법으로
  * 구성한다: 홈 = 큰 제목 + 번들 타일 2열 그리드 (탭 = 바로 실행, ••• = 상세),
@@ -319,6 +319,22 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             @Override public JSONObject telemetrySetEnabled(boolean enabled) {
                 telemetry.setEnabled(enabled);
                 return telemetry.statusJson();
+            }
+            @Override public JSONArray eventLogLines(int tail, String logName) throws Exception {
+                JSONArray all = router.eventLogSnapshot(logName);
+                JSONArray arr = new JSONArray();
+                int from = tail > 0 ? Math.max(0, all.length() - tail) : 0;
+                for (int i = from; i < all.length(); i++) arr.put(all.get(i));
+                return arr;
+            }
+            @Override public JSONObject clearEventLog() throws Exception {
+                router.clearEventLog();
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                return o;
+            }
+            @Override public JSONObject setProfilePatch(JSONObject patch) throws Exception {
+                return applyProfilePatch(patch);
             }
         });
         try {
@@ -2090,8 +2106,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             c.put("locale", profile.locale);
             c.put("platformOS", "android");
             c.put("schemeUri", schemeUri);
-            c.put("isLoadFullScreenAdSupported", true);
-            c.put("isShowFullScreenAdSupported", true);
+            c.put("isLoadFullScreenAdSupported", profile.adLoadSupported);
+            c.put("isShowFullScreenAdSupported", profile.adShowSupported);
             c.put("isOpenPDFViewerSupported", true);
             c.put("isGetServerTimeSupported", true);
             c.put("isRequestReviewSupported", true);
@@ -2106,10 +2122,30 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             c.put("isRequestOneTimePurchaseSupported", true);
             c.put("isRequestTossPayPaysBillingSupported", true);
             c.put("appsInTossGlobals", globals);
-            return "window.__appsInTossConstants=" + c.toString() + ";\n" + ADS_SHIM_JS;
+            return "window.__appsInTossConstants=" + c.toString() + ";\n" + ADS_SHIM_JS
+                    + "\n" + mockBridgeJs();
         } catch (Exception e) {
             return "/* bootstrap failed: " + e.getMessage() + " */";
         }
+    }
+
+    /** 모의 tossBridge 심 — android/assets/mock-toss-bridge.js.
+     * 읽기에 실패하면 빈 문자열을 돌려줘 주입 없이 진행한다 (기존 거동). */
+    private String mockBridgeJsCache;
+    private String mockBridgeJs() {
+        if (mockBridgeJsCache != null) return mockBridgeJsCache;
+        String js = "";
+        try (java.io.InputStream is = getAssets().open("mock-toss-bridge.js")) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            js = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            bridgeLog.add("err", "mock-bridge", "asset read failed: " + e.getMessage());
+        }
+        mockBridgeJsCache = js;
+        return js;
     }
 
     @Override
@@ -2689,6 +2725,51 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     }
 
     // ------------------------------------------------- 제어면 핸들러 (MCP·REST 공용)
+
+    /** 프로필 패치 — 광고 목업 필드만 받는다 (제어 토큰·콘솔 인가 등 다른
+     * 필드는 이 도구로 바꾸지 않는다). 허용 집합 밖 값은 전체를 거부한다.
+     * 다음 번들 로드부터 반영되고, 광고 결과는 구독 시점에 읽어
+     * 이미 뜬 번들에도 다음 구독부터 적용된다. */
+    private JSONObject applyProfilePatch(JSONObject patch) throws Exception {
+        if (patch == null) throw new Exception("set_profile: patch is required");
+        String loadOutcome = patch.has("adLoadOutcome")
+                ? patch.optString("adLoadOutcome", "") : null;
+        String showOutcome = patch.has("adShowOutcome")
+                ? patch.optString("adShowOutcome", "") : null;
+        if (loadOutcome != null && !"loaded".equals(loadOutcome)
+                && !"failed".equals(loadOutcome) && !"1005".equals(loadOutcome)) {
+            throw new Exception("set_profile: adLoadOutcome must be loaded|failed|1005");
+        }
+        if (showOutcome != null && !"shown".equals(showOutcome)
+                && !"failed".equals(showOutcome) && !"1005".equals(showOutcome)) {
+            throw new Exception("set_profile: adShowOutcome must be shown|failed|1005");
+        }
+        if (loadOutcome != null) profile.adLoadOutcome = loadOutcome;
+        if (showOutcome != null) profile.adShowOutcome = showOutcome;
+        if (patch.has("adLoadSupported")) {
+            profile.adLoadSupported = patch.optBoolean("adLoadSupported", true);
+        }
+        if (patch.has("adShowSupported")) {
+            profile.adShowSupported = patch.optBoolean("adShowSupported", true);
+        }
+        if (patch.has("adLoadDelayMs")) {
+            profile.adLoadDelayMs = Math.max(0, patch.optLong("adLoadDelayMs", 600));
+        }
+        if (patch.has("adShowDurationMs")) {
+            profile.adShowDurationMs = Math.max(0, patch.optLong("adShowDurationMs", 1500));
+        }
+        if (patch.has("adReward")) profile.adReward = patch.optBoolean("adReward", true);
+        profile.save();
+        JSONObject o = new JSONObject();
+        o.put("adLoadOutcome", profile.adLoadOutcome);
+        o.put("adShowOutcome", profile.adShowOutcome);
+        o.put("adLoadSupported", profile.adLoadSupported);
+        o.put("adShowSupported", profile.adShowSupported);
+        o.put("adLoadDelayMs", profile.adLoadDelayMs);
+        o.put("adShowDurationMs", profile.adShowDurationMs);
+        o.put("adReward", profile.adReward);
+        return o;
+    }
 
     private JSONObject controlStatus() throws Exception {
         JSONObject o = new JSONObject();

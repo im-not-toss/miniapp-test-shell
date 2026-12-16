@@ -5,7 +5,8 @@
 // The control plane of the shell is MCP (Streamable HTTP) on the device:
 //   POST http://<device>:8977/mcp   (JSON-RPC, header `X-Shell-Token: <token>`)
 // Tools: push_bundle, run_bundle, get_status, get_bridge_log, get_probe_dump,
-//        run_test_cases, console_auth_start, console_auth_status,
+//        run_test_cases, get_event_log, clear_event_log, set_profile,
+//        console_auth_start, console_auth_status,
 //        console_auth_clear, console_call, telemetry_status, telemetry_set_enabled.
 // This CLI maps subcommands onto those tools 1:1 and prints the tool result
 // JSON on stdout; exit code 0 = success, 1 = failure (error JSON on stderr).
@@ -32,6 +33,14 @@ Commands:
   watch <dir>            Watch a directory; push the newest/changed .ait automatically (debounce 500ms)
   status                 Shell status (MCP get_status)
   log [--tail N]         Bridge call log (MCP get_bridge_log)
+  event-log [--tail N] [--name <log_name>]
+                         In-memory eventLog records (MCP get_event_log)
+  event-log-clear        Clear in-memory eventLog records (MCP clear_event_log)
+  profile-set <k=v ...>  Ad-mock profile patch (MCP set_profile).
+                         Keys: adLoadOutcome=loaded|failed|1005,
+                         adShowOutcome=shown|failed|1005,
+                         adLoadSupported/adShowSupported=true|false,
+                         adLoadDelayMs/adShowDurationMs=<ms>, adReward=true|false
   probe                  Probe dump: device, WebView, screen, safe-area insets (MCP get_probe_dump)
   cases [name ...]       Run built-in test cases on the shell (MCP run_test_cases)
   run [--path <path>]    Run a bundle already on the device (no --path re-runs the last bundle)
@@ -81,7 +90,7 @@ function printJson(value) {
 
 // ---------- argument parsing ----------
 
-const VALUE_OPTIONS = new Set(['device', 'host', 'token', 'port', 'tail', 'path']);
+const VALUE_OPTIONS = new Set(['device', 'host', 'token', 'port', 'tail', 'path', 'name']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -299,6 +308,55 @@ async function cmdProbe(opts, positional) {
   printJson(await withConn(opts, (conn) => callTool(conn, 'get_probe_dump')));
 }
 
+const PROFILE_SET_KEYS = new Set([
+  'adLoadOutcome', 'adShowOutcome',
+  'adLoadSupported', 'adShowSupported', 'adReward',
+  'adLoadDelayMs', 'adShowDurationMs',
+]);
+const PROFILE_SET_BOOL = new Set(['adLoadSupported', 'adShowSupported', 'adReward']);
+const PROFILE_SET_INT = new Set(['adLoadDelayMs', 'adShowDurationMs']);
+
+async function cmdEventLog(opts, positional) {
+  if (positional.length !== 0) fail('event-log takes no positional arguments');
+  let tail;
+  if (opts.tail !== undefined) {
+    tail = Number(opts.tail);
+    if (!Number.isInteger(tail) || tail < 1) fail(`--tail must be a positive integer: ${opts.tail}`);
+  }
+  const args = {};
+  if (tail) args.tail = tail;
+  if (opts.name !== undefined) args.log_name = opts.name;
+  printJson(await withConn(opts, (conn) => callTool(conn, 'get_event_log', args)));
+}
+
+async function cmdEventLogClear(opts, positional) {
+  if (positional.length !== 0) fail('event-log-clear takes no positional arguments');
+  printJson(await withConn(opts, (conn) => callTool(conn, 'clear_event_log')));
+}
+
+async function cmdProfileSet(opts, positional) {
+  if (positional.length === 0) fail('profile-set requires at least one <key=value> argument');
+  const patch = {};
+  for (const kv of positional) {
+    const eq = kv.indexOf('=');
+    if (eq <= 0) fail(`profile-set argument must be <key=value>: ${kv}`);
+    const key = kv.slice(0, eq);
+    const raw = kv.slice(eq + 1);
+    if (!PROFILE_SET_KEYS.has(key)) fail(`unknown profile key: ${key}`);
+    if (PROFILE_SET_BOOL.has(key)) {
+      if (raw !== 'true' && raw !== 'false') fail(`${key} must be true or false: ${raw}`);
+      patch[key] = raw === 'true';
+    } else if (PROFILE_SET_INT.has(key)) {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) fail(`${key} must be a non-negative integer: ${raw}`);
+      patch[key] = n;
+    } else {
+      patch[key] = raw;
+    }
+  }
+  printJson(await withConn(opts, (conn) => callTool(conn, 'set_profile', { patch })));
+}
+
 async function cmdCases(opts, positional) {
   printJson(await withConn(opts, (conn) => callTool(conn, 'run_test_cases',
     positional.length ? { cases: positional } : {})));
@@ -422,6 +480,9 @@ async function main() {
     case 'watch': await cmdWatch(opts, positional); break;
     case 'status': await cmdStatus(opts, positional); break;
     case 'log': await cmdLog(opts, positional); break;
+    case 'event-log': await cmdEventLog(opts, positional); break;
+    case 'event-log-clear': await cmdEventLogClear(opts, positional); break;
+    case 'profile-set': await cmdProfileSet(opts, positional); break;
     case 'probe': await cmdProbe(opts, positional); break;
     case 'cases': await cmdCases(opts, positional); break;
     case 'run': await cmdRun(opts, positional); break;

@@ -99,7 +99,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 |---|---|---|---|---|---|---|---|
 | H1 | window.ReactNativeWebView (postMessage 전송 객체) | (전송 계층) ReactNativeWebView.postMessage | 실동작 | 실측: 앱들의 tossBridge() | 페이지→호스트 {type:'bridge',body:{method,eventId,args},bridgeId} JSON 문자열 전송 | 구현됨 | 프로브 |
 | H2 | 응답 채널 (nativeEmitterMap/nativeEmitter) | (응답) emitter.emit(method+'-'+eventId, data, throwOccurred) | 실동작 | 실측: tossBridgeCall | 성공 시 (data,false), 실패 시 (Error객체,true). Error 형태 {__instanceof:'Error',name,message} | 구현됨 | 프로브 |
-| H3 | 이벤트 채널 | postMessage/appsInTossEvent | 실동작 | 실측: tossEventMethod | envelope {subscriptionId,kind:'event'\|'error',payload}. 구독은 __subscribeAppEvent/__unsubscribeAppEvent | 구현됨 | 프로브 |
+| H3 | 이벤트 채널 | postMessage/appsInTossEvent | 실동작 | 실측: tossEventMethod | envelope {subscriptionId,kind:'event'\|'error',payload}. 구독은 __subscribeAppEvent/__unsubscribeAppEvent. 모의 tossBridge 심(mock-toss-bridge.js)이 이 채널 위에 tossBridge()/tossBridgeCall()을 얹는다 | 구현됨 | 프로브 |
 | H4 | window.__appsInToss (ads 하위 포함) | (직접 객체) __appsInToss.ads.* | 실동작 | 실측: 자체 번들의 저장 헬퍼 | ads.initialize/attachBanner/destroy/destroyAll 직접 호출 객체. 아래 TossAds 항목과 동일 계약 | 구현됨 | 프로브 |
 | H5 | window.__appsInTossConstants | (상수 객체) getConstant 전체 | 실동작 | 실측: 자체 번들의 뒤로가기 헬퍼 | 페이지 로드 전 주입되는 상수 객체. 개별 상수는 부록 B와 3.1 Environment 항목 참조 | 구현됨 | 프로브 |
 | H6 | intoss:// 앱 간 이동 | (WebView 이동 가로채기) intoss://<앱이름> | 실동작 | 팩토리 E2E 요구 + 셸 자체 실측 (INTOSS-ROUTING-RESULT) | intoss://<앱이름> 이동을 가로채 셸 안 번들로 전환. 이름은 bundle.json config.appName 기준(표시 이름도 허용). 없는 앱이면 안내 다이얼로그 + 브릿지 로그. intoss-private:// 은 건드리지 않는다 | 구현됨 | 수동 |
@@ -108,7 +108,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 
 | # | 기능명 (SDK API) | 와이어 메서드 | 분류 | 공개 출처 | 계약 요약 | 셸 구현 상태 | 검증 |
 |---|---|---|---|---|---|---|---|
-| 1-01 | Analytics.log | eventLog | 목업 응답 | SDK d.ts EventLogParams | (params:{log_name,logData?})=>Promise<void>. sandbox에서는 전송 없이 콘솔 출력만 | 구현됨 | 프로브 |
+| 1-01 | Analytics.log | eventLog | 목업 응답 | SDK d.ts EventLogParams | (params:{log_name,logData?})=>Promise<void>. sandbox에서는 전송 없이 콘솔 출력만. eventLog 호출은 인메모리로 기록(상한 500건)해 get_event_log로 대조 가능 | 구현됨 | 프로브 |
 | 1-02 | Analytics.screen | eventLog | 목업 응답 | SDK d.ts | screen 타입 로그 파라미터 => Promise<void>. 전송 없음이 sandbox 정본 거동 | 구현됨 | 프로브 |
 | 1-03 | Analytics.impression | eventLog | 목업 응답 | SDK d.ts | impression 타입 로그 => Promise<void> | 구현됨 | 프로브 |
 | 1-04 | Analytics.click | eventLog | 목업 응답 | SDK d.ts | click 타입 로그 => Promise<void> | 구현됨 | 프로브 |
@@ -119,8 +119,8 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | 1-09 | TossAds.attachBanner | __appsInToss.ads.attachBanner (직접 객체) | 목업 응답 | SDK d.ts AttachBannerOptions/Result | (adGroupId, el, opts)=>{slotId,destroy()}. 자리 표시 슬롯 삽입 후 onAdRendered 콜백 | 구현됨 | 수동 |
 | 1-10 | TossAds.destroy | __appsInToss.ads.destroy (직접 객체) | 목업 응답 | SDK d.ts | (slotId)=>void. 슬롯 DOM 제거 | 구현됨 | 수동 |
 | 1-11 | TossAds.destroyAll | __appsInToss.ads.destroyAll (직접 객체) | 목업 응답 | SDK d.ts | ()=>void. 전 슬롯 제거 | 구현됨 | 수동 |
-| 1-12 | loadFullScreenAd | loadFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts LoadFullScreenAdEvent | 구독형. 이벤트 순서: loaded. 인자 {adGroupId} | 구현됨 | 프로브 |
-| 1-13 | showFullScreenAd | showFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts ShowFullScreenAdEvent | 구독형. 순서: show→impression→(userEarnedReward)→dismissed. 가짜 전면 광고 표시 | 구현됨 | 프로브 |
+| 1-12 | loadFullScreenAd | loadFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts LoadFullScreenAdEvent | 구독형. 이벤트 순서: loaded. 인자 {adGroupId}. 프로필 adLoadOutcome으로 loaded/failed/1005 주입 가능 (failed는 kind:'error' 발화, 1005는 {type:'failed',code:'1005'} 이벤트 발화 — 실호스트 1005 전달 형태는 미검증) | 구현됨 | 프로브 |
+| 1-13 | showFullScreenAd | showFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts ShowFullScreenAdEvent | 구독형. 순서: show→impression→(userEarnedReward)→dismissed. 가짜 전면 광고 표시. 프로필 adShowOutcome으로 shown/failed/1005 주입 가능 (failed는 failedToShow, 1005는 {type:'failed',code:'1005'} 발화 — 실호스트 1005 전달 형태는 미검증) | 구현됨 | 프로브 |
 | 1-14 | graniteEvent (backEvent·homeEvent) | __subscribeAppEvent: backEvent / homeEvent | 실동작 | SDK d.ts GraniteEvent | 구독 후 기기 뒤로가기=backEvent, 홈 이동=homeEvent 발화. 페이로드 {} | 구현됨 | 스위트 |
 | 1-15 | Screen.close / closeView | closeView | 실동작 | SDK d.ts closeView | ()=>Promise<void>. 셸 미니앱 뷰를 실제로 닫고 홈으로 복귀 | 구현됨 | 프로브 |
 | 1-16 | Environment 상수: deviceId | getConstant('deviceId') | 실동작 | SDK d.ts | 문자열 상수. 셸은 프로필 deviceId 주입 | 구현됨 | 프로브 |
@@ -243,7 +243,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | 상수 | 셸 주입 |
 |---|---|
 | deploymentId, deviceId, groupId, operationalEnvironment, tossAppVersion, locale, platformOS, schemeUri, appsInTossGlobals | 예 (bootstrapJs) |
-| isLoadFullScreenAdSupported, isShowFullScreenAdSupported, isOpenPDFViewerSupported, isGetServerTimeSupported, isRequestReviewSupported, isGetConsentedUserDataSupported, isGetDeclaredAgeRangeSupported | 예 (전부 true — 단 핸들러 유무는 본문 표 참조) |
+| isLoadFullScreenAdSupported, isShowFullScreenAdSupported, isOpenPDFViewerSupported, isGetServerTimeSupported, isRequestReviewSupported, isGetConsentedUserDataSupported, isGetDeclaredAgeRangeSupported | 예 (isLoad/isShowFullScreenAdSupported는 프로필 adLoadSupported/adShowSupported 반영, 기본 true — 단 핸들러 유무는 본문 표 참조) |
 | isGetCachedStatusAppsInTossAdmobSupported, isLoadAppsInTossAdmobSupported, isShowAppsInTossAdmobSupported, isRequestOneTimePurchaseSupported, isRequestTossPayPaysBillingSupported | 예 (전부 true — 0.4.1 정정) |
 | isFetchAlbumItemsSupported, safeAreaInsets | 예 (0.4.1 정정 — 감사 시점 기록이 낡았음) |
 

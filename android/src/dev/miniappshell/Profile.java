@@ -31,6 +31,18 @@ public class Profile {
     public long adLoadDelayMs = 600;
     public long adShowDurationMs = 1500;
     public boolean adReward = true;
+    // 광고 결과 주입 (모의 tossBridge 시나리오용). 값은 아래 주석의 허용 집합만 쓴다.
+    // load: loaded | failed | 1005 — failed는 에러 envelope(onError),
+    // 1005는 code 1005 이벤트로 앱의 1005 분기를 탄다. SDK 타입 정본
+    // (LoadFullScreenAdEvent)에는 loaded만 있고 로드 실패는 onError 경로다.
+    public String adLoadOutcome = "loaded";
+    // show: shown | failed | 1005 — failed는 failedToShow 이벤트,
+    // 1005는 code 1005 이벤트. ShowFullScreenAdEvent 유니온 정본.
+    public String adShowOutcome = "shown";
+    // 전면 광고 지원 상수 주입. false면 __appsInTossConstants가 false를
+    // 내보내 앱이 브릿지 호출 없이 unsupported 분기로 떨어진다.
+    public boolean adLoadSupported = true;
+    public boolean adShowSupported = true;
     public String shareLinkPrefix = "https://tossminiapp.com/s/shell";
     // 제어면 (MCP 서버·REST 공용 토큰. 없으면 최초 실행 때 생성해 저장한다)
     public String controlToken = "";
@@ -125,6 +137,10 @@ public class Profile {
             adLoadDelayMs = o.optLong("adLoadDelayMs", adLoadDelayMs);
             adShowDurationMs = o.optLong("adShowDurationMs", adShowDurationMs);
             adReward = o.optBoolean("adReward", adReward);
+            adLoadOutcome = o.optString("adLoadOutcome", adLoadOutcome);
+            adShowOutcome = o.optString("adShowOutcome", adShowOutcome);
+            adLoadSupported = o.optBoolean("adLoadSupported", adLoadSupported);
+            adShowSupported = o.optBoolean("adShowSupported", adShowSupported);
             shareLinkPrefix = o.optString("shareLinkPrefix", shareLinkPrefix);
             controlToken = o.optString("controlToken", controlToken);
             loginIntegrated = o.optBoolean("loginIntegrated", loginIntegrated);
@@ -159,6 +175,10 @@ public class Profile {
             o.put("adLoadDelayMs", adLoadDelayMs);
             o.put("adShowDurationMs", adShowDurationMs);
             o.put("adReward", adReward);
+            o.put("adLoadOutcome", adLoadOutcome);
+            o.put("adShowOutcome", adShowOutcome);
+            o.put("adLoadSupported", adLoadSupported);
+            o.put("adShowSupported", adShowSupported);
             o.put("shareLinkPrefix", shareLinkPrefix);
             o.put("controlToken", controlToken);
             o.put("loginIntegrated", loginIntegrated);
