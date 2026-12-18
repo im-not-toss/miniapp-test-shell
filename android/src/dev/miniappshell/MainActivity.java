@@ -2082,6 +2082,13 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 + (report.optString("channel", "").isEmpty() ? ""
                         : " · " + report.optString("channel", ""));
         consoleRow(d1Card, report.optString("idea", ""), ideaSub, true, null);
+        if (report.optBoolean("unverified", false)) {
+            // 엔진 보고서 정본 문구 그대로 (kimchi/report.py).
+            consoleRow(d1Card,
+                    "표기: 미검증 (이 도메인의 백테스트 게이트 통과 전이라 "
+                            + "게이트 판정에 쓰지 않는다)",
+                    null, false, null);
+        }
         boolean abstain = d1 == null || d1.isNull("score_candidate");
         if (!abstain) {
             JSONObject rep = d1.optJSONObject("representative");
@@ -2206,6 +2213,19 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 row++;
             }
         }
+
+        // 법 게이트는 데스크 판정 전용이라 엔진이 판정하지 않는다.
+        // 필드가 없는 구 보고서도 미판정으로 표시해 침묵하지 않는다.
+        rankingSectionLabel("법 게이트");
+        LinearLayout legalCard = consoleCard();
+        JSONObject legalGate = report.optJSONObject("legal_gate");
+        String legalStatus = legalGate == null ? "미판정"
+                : legalGate.optString("status", "미판정");
+        String legalNote = legalGate == null
+                ? "법 게이트는 데스크 판정 전용이라 엔진이 판정하지 않는다."
+                : legalGate.optString("note", "");
+        consoleRow(legalCard, "판정: " + legalStatus,
+                legalNote.isEmpty() ? null : legalNote, true, null);
     }
 
     private void showConsoleApps(JSONArray workspaces) {
