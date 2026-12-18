@@ -121,6 +121,17 @@ fi
 # still applies to the same line.
 FALSE_POSITIVES='data:video/mp4;base64|clipboard/storage/location/contacts/photos/permissions'
 
+# Reviewed public endpoint (2026-12-18 decision: public exposure accepted).
+# Only this exact host is waived, and only for extra-pattern hits: the host
+# is stripped from the line and the remainder is re-scanned against the same
+# pattern, so any other internal name on the same line still blocks.
+ALLOWED_EXTRA_HOST='toss-ranking-server.k45414254.workers.dev'
+extra_hit_is_only_allowed_host() {
+  # $1 = extra pattern, $2 = line content
+  local stripped="${2//$ALLOWED_EXTRA_HOST/}"
+  ! printf '%s\n' "$stripped" | grep -qE -- "$1"
+}
+
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 emit() { echo "$1" >> "$tmp"; }
@@ -174,6 +185,10 @@ scan_text() {
           && printf '%s\n' "$line" | grep -qE "$FALSE_POSITIVES"; then
         continue
       fi
+      if [ "$label" = "extra-pattern" ] \
+          && extra_hit_is_only_allowed_host "$pat" "${line#*:}"; then
+        continue
+      fi
       emit "${name}:${line%%:*}:${label}"
     done < <(grep -aInE -- "$pat" "$buf" 2>/dev/null || true)
   done
@@ -211,6 +226,10 @@ else
         fi
         file="${line%%:*}"
         rest="${line#*:}"
+        if [ "$label" = "extra-pattern" ] \
+            && extra_hit_is_only_allowed_host "$pat" "${rest#*:}"; then
+          continue
+        fi
         emit "${file}:${rest%%:*}:${label}"
       done <<< "$hits_for_label"
     done
@@ -239,6 +258,10 @@ if [ "$MODE" = "history" ] && git rev-parse --git-dir >/dev/null 2>&1; then
       git log --all --format='%H %s%n%b' 2>/dev/null \
         | grep -nE -- "$pat" \
         | while IFS= read -r line; do
+            if [ "$label" = "extra-pattern" ] \
+                && extra_hit_is_only_allowed_host "$pat" "${line#*:}"; then
+              continue
+            fi
             echo "commit-message:${line%%:*}:${label}"
           done >> "$tmp"
       # shellcheck disable=SC2046
@@ -249,6 +272,10 @@ if [ "$MODE" = "history" ] && git rev-parse --git-dir >/dev/null 2>&1; then
             rest="${line#*:}"
             file="${rest%%:*}"
             rest="${rest#*:}"
+            if [ "$label" = "extra-pattern" ] \
+                && extra_hit_is_only_allowed_host "$pat" "${rest#*:}"; then
+              continue
+            fi
             echo "${file}:${rest%%:*}:history-${label}"
           done >> "$tmp"
     done
