@@ -81,6 +81,10 @@ public class ControlServer {
 
         /** 현재 순위 조회 (surface 기본 top100). 오프라인이면 캐시에 stale 표시. */
         JSONObject getRankings(String surface) throws Exception;
+
+        /** 호스트에서 만든 김치 테스트 보고서 JSON을 받아 기기에 보관한다.
+         *  push_bundle(.ait 즉시 로드·실행)과 의미가 달라 전용 도구로 둔다. */
+        JSONObject pushKimchiReport(JSONObject report) throws Exception;
     }
 
     private final String token;
@@ -399,6 +403,15 @@ public class ControlServer {
                         + "rankingServerUrl로 주입하며, 미설정이면 오류를 돌려준다.",
                 new JSONObject().put("surface", strProp("조회 표면 (선택, 기본 top100)")),
                 new String[]{}));
+        tools.put(tool("push_kimchi_report",
+                "호스트 김치 테스트 엔진이 만든 보고서 JSON을 셸에 넣는다. "
+                        + "콘솔 화면 김치 탭에 주의 신호 첫 줄, D1 점수 후보와 1점 취지, "
+                        + "D1과 분리된 경쟁 참고 지표 순으로 표시된다. 입력은 호스트 CLI에서만 "
+                        + "받고 셸에 입력 폼은 없다. 보고서 내용은 텔레메트리에 포함하지 않는다.",
+                new JSONObject().put("report", new JSONObject()
+                        .put("type", "object")
+                        .put("description", "김치 테스트 보고서 JSON (idea·warnings·d1 필수)")),
+                new String[]{"report"}));
         return tools;
     }
 
@@ -497,6 +510,12 @@ public class ControlServer {
             case "get_rankings":
                 payload = handler.getRankings(args.optString("surface", "top100"));
                 break;
+            case "push_kimchi_report": {
+                JSONObject report = args.optJSONObject("report");
+                if (report == null) throw new ToolException("report is required");
+                payload = handler.pushKimchiReport(report);
+                break;
+            }
             default:
                 throw new ToolException("unknown tool: " + name);
         }

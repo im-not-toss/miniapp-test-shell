@@ -8,7 +8,7 @@
 //        run_test_cases, get_event_log, clear_event_log, set_profile,
 //        console_auth_start, console_auth_status,
 //        console_auth_clear, console_call, telemetry_status, telemetry_set_enabled,
-//        get_rankings.
+//        get_rankings, push_kimchi_report.
 // This CLI maps subcommands onto those tools 1:1 and prints the tool result
 // JSON on stdout; exit code 0 = success, 1 = failure (error JSON on stderr).
 
@@ -46,6 +46,9 @@ Commands:
   rankings [--surface top100]
                          Current mini-app rankings (MCP get_rankings): pinned apps
                          plus the TOP list, with captured_at; stale=true when offline
+  kimchi-push <report.json>
+                         Send a host-made kimchi-test report JSON to the shell
+                         (MCP push_kimchi_report); shown in the console 김치 tab
   probe                  Probe dump: device, WebView, screen, safe-area insets (MCP get_probe_dump)
   cases [name ...]       Run built-in test cases on the shell (MCP run_test_cases)
   run [--path <path>]    Run a bundle already on the device (no --path re-runs the last bundle)
@@ -293,6 +296,18 @@ async function cmdPush(opts, positional) {
   printJson(await withConn(opts, (conn) => doPush(conn, file)));
 }
 
+async function cmdKimchiPush(opts, positional) {
+  if (positional.length !== 1) fail('kimchi-push requires exactly one <report.json> argument');
+  let report;
+  try {
+    report = JSON.parse(await fs.promises.readFile(positional[0], 'utf8'));
+  } catch (e) {
+    fail(`cannot read report JSON ${positional[0]}: ${e.message}`);
+  }
+  printJson(await withConn(opts, (conn) =>
+    callTool(conn, 'push_kimchi_report', { report })));
+}
+
 async function cmdStatus(opts, positional) {
   if (positional.length !== 0) fail('status takes no positional arguments');
   printJson(await withConn(opts, (conn) => callTool(conn, 'get_status')));
@@ -496,6 +511,7 @@ async function main() {
     case 'event-log-clear': await cmdEventLogClear(opts, positional); break;
     case 'profile-set': await cmdProfileSet(opts, positional); break;
     case 'rankings': await cmdRankings(opts, positional); break;
+    case 'kimchi-push': await cmdKimchiPush(opts, positional); break;
     case 'probe': await cmdProbe(opts, positional); break;
     case 'cases': await cmdCases(opts, positional); break;
     case 'run': await cmdRun(opts, positional); break;

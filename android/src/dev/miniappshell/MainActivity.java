@@ -107,7 +107,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private TextView consoleBack;
     private TextView consoleTabApps;
     private TextView consoleTabRankings;
-    private int consoleTab = 0; // 0=앱, 1=순위
+    private TextView consoleTabKimchi;
+    private int consoleTab = 0; // 0=앱, 1=순위, 2=김치
     // 콘솔 목록 렌더 세대. 탭·화면 전환마다 올리고, 비동기 콜백은 자기
     // 세대가 아직 현재일 때만 목록을 쓴다 (늦게 도착한 결과가 현재 탭을
     // 덮는 경합 방지).
@@ -348,6 +349,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             @Override public JSONObject getRankings(String surface) throws Exception {
                 // 순위 조회는 텔레메트리에 포함하지 않는다.
                 return rankingClient.fetchOrCache(surface);
+            }
+            @Override public JSONObject pushKimchiReport(JSONObject report)
+                    throws Exception {
+                // 보고서 내용은 텔레메트리에 포함하지 않는다.
+                return storeKimchiReport(report);
             }
         });
         try {
@@ -697,6 +703,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         if (target == SCREEN_RUN) renderRunTimeline();
         if (target == SCREEN_CONSOLE) {
             if (consoleTab == 1) renderRankings();
+            else if (consoleTab == 2) renderKimchi();
             else renderConsoleApps();
         }
     }
@@ -1686,7 +1693,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         title.setPadding(dp(16), dp(2), dp(16), dp(4));
         consoleScreen.addView(title);
 
-        // 콘솔 화면 안 탭: 앱(콘솔 MCP) | 순위(순위 서버 조회).
+        // 콘솔 화면 안 탭: 앱(콘솔 MCP) | 순위(순위 서버 조회) | 김치(보고서 표시).
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setPadding(dp(16), 0, dp(16), dp(4));
@@ -1696,6 +1703,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         consoleTabRankings = textBtn("순위", 15, GRAY, v -> renderRankings());
         consoleTabRankings.setPadding(0, dp(6), dp(24), dp(6));
         tabRow.addView(consoleTabRankings);
+        consoleTabKimchi = textBtn("김치", 15, GRAY, v -> renderKimchi());
+        consoleTabKimchi.setPadding(0, dp(6), dp(24), dp(6));
+        tabRow.addView(consoleTabKimchi);
         consoleScreen.addView(tabRow);
 
         consoleStatus = new TextView(this);
@@ -1771,12 +1781,16 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     }
 
     private void refreshConsoleTabs() {
-        if (consoleTabApps == null || consoleTabRankings == null) return;
+        if (consoleTabApps == null || consoleTabRankings == null
+                || consoleTabKimchi == null) return;
         consoleTabApps.setTextColor(consoleTab == 0 ? BLUE : GRAY);
         consoleTabApps.setTypeface(consoleTab == 0
                 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         consoleTabRankings.setTextColor(consoleTab == 1 ? BLUE : GRAY);
         consoleTabRankings.setTypeface(consoleTab == 1
+                ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        consoleTabKimchi.setTextColor(consoleTab == 2 ? BLUE : GRAY);
+        consoleTabKimchi.setTypeface(consoleTab == 2
                 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     }
 
@@ -1938,6 +1952,258 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 consoleRow(card,
                         e.optInt("rank", 0) + ". " + e.optString("name", ""),
                         sub, i == 0, null);
+            }
+        }
+    }
+
+
+    // ------------------------------------------------- 콘솔 화면 김치 탭
+    //
+    // 김치 테스트 보고서 표시 표면. 엔진은 호스트(VM)에서 돌고 셸은
+    // push_kimchi_report로 받은 보고서 JSON만 표시한다. 입력 폼은 없다
+    // (Phase 1 입력은 호스트 CLI만). 표시 규칙은 엔진 명세가 정본이다:
+    // 주의 신호가 첫 줄, D1 1점 취지 고정 표기, 경쟁 지표는 D1 영역과
+    // 물리적으로 분리, 구간 라벨(강함/보통/약함) 출력 금지, 하한 구간이면
+    // 보류 권고, 기권 시 표본 앵커 대조 첨부. 미측정은 추정으로 메우지
+    // 않는다. 보고서 내용은 텔레메트리에 포함하지 않는다.
+
+    private static final String KIMCHI_SCORE_NOTE =
+            "엔진의 1점은 '수요가 확인됐다'는 뜻이 아니라 "
+            + "'부모 신호가 1점 구간의 근거로 충분하다'는 뜻이다.";
+
+    private File kimchiReportFile() {
+        return new File(getFilesDir(), "kimchi-report.json");
+    }
+
+    /** 보고서 JSON을 검증하고 원자적으로 보관한다. {ok, idea}를 돌려준다. */
+    private JSONObject storeKimchiReport(JSONObject report) throws Exception {
+        if (report == null || report.optString("idea", "").trim().isEmpty()
+                || report.optJSONArray("warnings") == null
+                || report.optJSONObject("d1") == null) {
+            throw new Exception(
+                    "김치 보고서 형식이 아니에요 (idea·warnings·d1 필수)");
+        }
+        File tmp = new File(getFilesDir(), "kimchi-report.json.tmp");
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            fos.write(report.toString().getBytes("UTF-8"));
+        }
+        if (!tmp.renameTo(kimchiReportFile())) {
+            tmp.delete();
+            throw new Exception("김치 보고서를 저장하지 못했어요");
+        }
+        runOnUiThread(() -> {
+            if (screen == SCREEN_CONSOLE && consoleTab == 2) renderKimchi();
+        });
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        o.put("idea", report.optString("idea", ""));
+        return o;
+    }
+
+    private JSONObject loadKimchiReport() {
+        try {
+            File f = kimchiReportFile();
+            if (!f.isFile()) return null;
+            byte[] bytes = new byte[(int) f.length()];
+            try (InputStream in = new java.io.FileInputStream(f)) {
+                int off = 0;
+                while (off < bytes.length) {
+                    int n = in.read(bytes, off, bytes.length - off);
+                    if (n < 0) break;
+                    off += n;
+                }
+            }
+            return new JSONObject(new String(bytes, "UTF-8"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void renderKimchi() {
+        ++consoleRenderGen;
+        consoleTab = 2;
+        refreshConsoleTabs();
+        consoleCurrentApp = null;
+        consoleBack.setText("‹ 홈");
+        consoleList.removeAllViews();
+        // 주의 신호가 첫 줄이라 상태 줄은 비운다.
+        consoleStatus.setText("");
+        JSONObject report = loadKimchiReport();
+        if (report == null) {
+            LinearLayout card = consoleCard();
+            consoleRow(card, "김치 보고서가 없어요",
+                    "호스트에서 김치 테스트를 실행한 뒤 "
+                            + "shellctl kimchi-push <보고서.json>으로 넣어주세요. "
+                            + "입력은 호스트 CLI에서만 받아요.",
+                    true, null);
+            return;
+        }
+        showKimchiReport(report);
+    }
+
+    private String kimchiCount(Object value) {
+        if (value == null || value == JSONObject.NULL) return "미측정";
+        if (value instanceof Number) {
+            return String.format(Locale.US, "%,d", ((Number) value).longValue());
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? "미측정" : text;
+    }
+
+    private void showKimchiReport(JSONObject report) {
+        // 첫 줄 고정: 주의 신호. 점수 후보를 첫 줄에 두지 않는다.
+        rankingSectionLabel("주의 신호");
+        LinearLayout warnCard = consoleCard();
+        JSONArray warnings = report.optJSONArray("warnings");
+        JSONArray failures = report.optJSONArray("source_failures");
+        int warnRows = 0;
+        if (warnings != null) {
+            for (int i = 0; i < warnings.length(); i++) {
+                String w = warnings.optString(i, "");
+                if (w.isEmpty()) continue;
+                consoleRow(warnCard, w, null, warnRows == 0, null);
+                warnRows++;
+            }
+        }
+        if (failures != null) {
+            for (int i = 0; i < failures.length(); i++) {
+                String f = failures.optString(i, "");
+                if (f.isEmpty()) continue;
+                consoleRow(warnCard, "소스 실패: " + f, null, warnRows == 0, null);
+                warnRows++;
+            }
+        }
+        if (warnRows == 0) consoleRow(warnCard, "없음", null, true, null);
+
+        JSONObject d1 = report.optJSONObject("d1");
+        rankingSectionLabel("D1 점수 후보");
+        LinearLayout d1Card = consoleCard();
+        String ideaSub = report.optString("domain", "")
+                + (report.optString("channel", "").isEmpty() ? ""
+                        : " · " + report.optString("channel", ""));
+        consoleRow(d1Card, report.optString("idea", ""), ideaSub, true, null);
+        boolean abstain = d1 == null || d1.isNull("score_candidate");
+        if (!abstain) {
+            JSONObject rep = d1.optJSONObject("representative");
+            String repText = "";
+            Object repValue = null;
+            if (rep != null) {
+                repValue = rep.opt("monthly_mobile_count");
+                repText = "\n대표값: " + rep.optString("keyword", "")
+                        + " 월간 모바일 검색수 " + kimchiCount(repValue);
+            }
+            consoleRow(d1Card,
+                    "점수 후보: " + d1.optInt("score_candidate", 0) + "점",
+                    KIMCHI_SCORE_NOTE + repText, false, null);
+            // 하한 구간(잠정 경계 10 이상 100 미만)이면 보류 권고를 건다.
+            // 구간 라벨 자체는 출력하지 않는다.
+            boolean warnedHold = false;
+            if (warnings != null) {
+                for (int i = 0; i < warnings.length(); i++) {
+                    if (warnings.optString(i, "").contains("보류")) warnedHold = true;
+                }
+            }
+            if (!warnedHold && repValue instanceof Number) {
+                long v = ((Number) repValue).longValue();
+                if (v >= 10 && v < 100) {
+                    consoleRow(d1Card, "보류 권고",
+                            "표본 외 신호가 없으면 보류 권고", false, null);
+                }
+            }
+        } else {
+            consoleRow(d1Card, "점수 후보: 기권",
+                    "기권 사유: " + (d1 == null ? ""
+                            : d1.optString("abstain_reason", "")),
+                    false, null);
+        }
+
+        JSONObject anchorComparison = report.optJSONObject("anchor_comparison");
+        if (abstain || anchorComparison != null) {
+            rankingSectionLabel(abstain
+                    ? "표본 앵커 대조 결과 (기권 시 필수 첨부)"
+                    : "표본 앵커 대조 결과 (수동 첨부 경쟁 정보)");
+            LinearLayout anchorCard = consoleCard();
+            if (anchorComparison == null || anchorComparison.length() == 0) {
+                consoleRow(anchorCard,
+                        "첨부 없음",
+                        "입력에 표본 앵커 대조 결과가 포함되지 않았다.",
+                        true, null);
+            } else {
+                java.util.Iterator<String> keys = anchorComparison.keys();
+                int row = 0;
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    consoleRow(anchorCard, key,
+                            String.valueOf(anchorComparison.opt(key)),
+                            row == 0, null);
+                    row++;
+                }
+            }
+        }
+
+        rankingSectionLabel("D1 근거 수치");
+        LinearLayout volCard = consoleCard();
+        int volRows = 0;
+        JSONArray behaviors = report.optJSONArray("behavior_volumes");
+        if (behaviors != null) {
+            for (int i = 0; i < behaviors.length(); i++) {
+                JSONObject v = behaviors.optJSONObject(i);
+                if (v == null) continue;
+                consoleRow(volCard, v.optString("keyword", ""),
+                        "월간 모바일 " + kimchiCount(v.opt("monthly_mobile"))
+                                + " / 월간 PC " + kimchiCount(v.opt("monthly_pc"))
+                                + " (네이버 검색광고 키워드 도구)",
+                        volRows == 0, null);
+                volRows++;
+            }
+        }
+        JSONArray anchors = report.optJSONArray("anchor_volumes");
+        if (anchors != null) {
+            for (int i = 0; i < anchors.length(); i++) {
+                JSONObject v = anchors.optJSONObject(i);
+                if (v == null) continue;
+                consoleRow(volCard, v.optString("keyword", "") + " (앵커)",
+                        "월간 모바일 " + kimchiCount(v.opt("monthly_mobile"))
+                                + " / 월간 PC " + kimchiCount(v.opt("monthly_pc"))
+                                + " · 참고용 격리 표기, 점수에 쓰지 않음",
+                        volRows == 0, null);
+                volRows++;
+            }
+        }
+        if (volRows == 0) consoleRow(volCard, "미측정", null, true, null);
+
+        rankingSectionLabel("트렌드 방향 (참고 지표)");
+        LinearLayout trendCard = consoleCard();
+        JSONObject trend = report.optJSONObject("trend");
+        if (trend == null) {
+            consoleRow(trendCard, "미측정",
+                    "데이터랩 방향을 측정하지 못했다. 추정으로 메우지 않는다.",
+                    true, null);
+        } else {
+            consoleRow(trendCard,
+                    trend.optString("keyword", "") + " · "
+                            + trend.optString("direction", "미측정"),
+                    trend.optString("basis", "")
+                            + "\n데이터랩 ratio는 상대 지수라 절대 검색량과 혼용하지 않는다.",
+                    true, null);
+        }
+
+        // 경쟁 수치는 D1 영역과 물리적으로 분리해 참고 지표로만 낸다.
+        rankingSectionLabel("경쟁 참고 지표 (루브릭 차원이 아님, D1과 분리)");
+        LinearLayout compCard = consoleCard();
+        JSONObject competition = report.optJSONObject("competition");
+        if (competition == null || competition.length() == 0) {
+            consoleRow(compCard, "미측정",
+                    "자동 소스가 없거나 조회에 실패했다. 추정으로 메우지 않는다.",
+                    true, null);
+        } else {
+            java.util.Iterator<String> keys = competition.keys();
+            int row = 0;
+            while (keys.hasNext()) {
+                String key = keys.next();
+                consoleRow(compCard, key,
+                        String.valueOf(competition.opt(key)), row == 0, null);
+                row++;
             }
         }
     }

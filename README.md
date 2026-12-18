@@ -120,6 +120,7 @@ bundled CLI) drives the phone directly — no middleware, no screen scraping.
   | `console_auth_clear` | Disconnect: deletes the stored console tokens |
   | `console_call` | Call an `ait-console` tool through the stored authorization |
   | `get_rankings` | Current mini-app rankings from the configured ranking server (pinned apps + TOP list, `captured_at`, `stale` flag when offline) |
+  | `push_kimchi_report` | Store a host-made kimchi-test report JSON for the console 김치 tab (display only; input stays on the host CLI) |
 
 - CLI: `tools/shellctl.mjs` is a thin wrapper over this MCP server
   (zero dependencies, Node.js):
@@ -153,8 +154,8 @@ metrics. Final release and other web-only actions are out of scope.
 
 ## 순위 표면 (rankings surface)
 
-The console screen has two tabs: 앱 (console MCP, above) and 순위
-(rankings). The rankings tab is a native shell surface, not a bridge
+The console screen has three tabs: 앱 (console MCP, above), 순위
+(rankings), and 김치 (kimchi-test report, below). The rankings tab is a native shell surface, not a bridge
 method, so it is not part of the bridge catalog
 ([docs/CATALOG.md](docs/CATALOG.md) covers the wire protocol only).
 
@@ -185,6 +186,23 @@ method, so it is not part of the bridge catalog
 - Ranking lookups are never included in the anonymous usage metrics:
   which apps were looked up and their ranks are treated like typed
   input (see "Never collected" below).
+
+## 김치 표면 (kimchi-test report surface)
+
+The console screen's 김치 tab displays one kimchi-test report. The engine
+runs on the host (it needs API keys that never enter this repository or the
+APK); the shell only displays the report JSON pushed over MCP
+(`push_kimchi_report`, also `shellctl kimchi-push <report.json>`). There is
+no input form in the shell — ideas are entered on the host CLI only.
+
+Display follows the engine's report rules: the warning signals come first,
+the D1 score candidate carries its fixed caveat (1 point means the parent
+signal is enough for the 1-point band, not that demand is confirmed),
+competition figures sit in their own section physically separated from D1,
+no strength labels are printed, a low-band result carries a hold
+recommendation, and an abstention shows the sample-anchor comparison.
+Unmeasured items (trend, competition) are shown as 미측정, never estimated.
+Report contents are never included in the anonymous usage metrics.
 
 ## Build
 
