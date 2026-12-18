@@ -385,6 +385,43 @@ public class BridgeRouter {
         return gamePrefs().getInt("leaderboardSubmitCount", 0);
     }
 
+    /**
+     * 내장 케이스용 자가 테스트. 실기록을 스냅샷했다가 테스트 제출 뒤
+     * 그대로 복원해, 케이스 실행이 로컬 최고기록을 오염시키지 않는다.
+     * 반환: {okStatus, badStatus, bestDuring, restoredBestBits}
+     * restoredBestBits는 복원 뒤 최고기록의 raw bits (이력 없으면 NaN bits).
+     */
+    public JSONObject leaderboardSelfTest() throws Exception {
+        android.content.SharedPreferences p = gamePrefs();
+        String[] longKeys = {"leaderboardBestBits", "leaderboardLastBits",
+                "leaderboardUpdatedAt"};
+        java.util.Map<String, Long> savedLongs = new java.util.HashMap<>();
+        for (String k : longKeys) {
+            if (p.contains(k)) savedLongs.put(k, p.getLong(k, 0L));
+        }
+        boolean hadCount = p.contains("leaderboardSubmitCount");
+        int savedCount = p.getInt("leaderboardSubmitCount", 0);
+        try {
+            String okStatus = submitLeaderboardScore("12345");
+            String badStatus = submitLeaderboardScore("not-a-score");
+            double bestDuring = leaderboardBest();
+            JSONObject o = new JSONObject();
+            o.put("okStatus", okStatus);
+            o.put("badStatus", badStatus);
+            o.put("bestDuringBits", Double.doubleToRawLongBits(bestDuring));
+            return o;
+        } finally {
+            android.content.SharedPreferences.Editor ed = p.edit();
+            for (String k : longKeys) {
+                if (savedLongs.containsKey(k)) ed.putLong(k, savedLongs.get(k));
+                else ed.remove(k);
+            }
+            if (hadCount) ed.putInt("leaderboardSubmitCount", savedCount);
+            else ed.remove("leaderboardSubmitCount");
+            ed.commit();
+        }
+    }
+
     static String formatScore(double v) {
         if (v == Math.floor(v) && !Double.isInfinite(v)) {
             return String.valueOf((long) v);

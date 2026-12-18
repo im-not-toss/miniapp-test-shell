@@ -3030,15 +3030,29 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     }
                     case "leaderboard-local": {
                         // 3-30: 로컬 최고기록 저장 + 파싱 불가 상태코드.
-                        String okStatus = router.submitLeaderboardScore("12345");
-                        String badStatus = router.submitLeaderboardScore("not-a-score");
-                        double best = router.leaderboardBest();
-                        boolean ok = "SUCCESS".equals(okStatus)
-                                && "UNPARSABLE_SCORE".equals(badStatus)
-                                && !Double.isNaN(best) && best >= 12345;
+                        // 자가 테스트는 실기록을 스냅샷·복원해 오염시키지 않는다.
+                        double bestBefore = router.leaderboardBest();
+                        int countBefore = router.leaderboardSubmitCount();
+                        JSONObject st = router.leaderboardSelfTest();
+                        double bestDuring = Double.longBitsToDouble(
+                                st.optLong("bestDuringBits",
+                                        Double.doubleToRawLongBits(Double.NaN)));
+                        double bestAfter = router.leaderboardBest();
+                        int countAfter = router.leaderboardSubmitCount();
+                        boolean restored = Double.doubleToRawLongBits(bestBefore)
+                                == Double.doubleToRawLongBits(bestAfter)
+                                && countBefore == countAfter;
+                        boolean ok = "SUCCESS".equals(st.optString("okStatus"))
+                                && "UNPARSABLE_SCORE".equals(st.optString("badStatus"))
+                                && !Double.isNaN(bestDuring) && bestDuring >= 12345
+                                && restored;
                         c.put("pass", ok);
-                        c.put("detail", "submit=" + okStatus + " bad=" + badStatus
-                                + " best=" + BridgeRouter.formatScore(best));
+                        c.put("detail", "submit=" + st.optString("okStatus")
+                                + " bad=" + st.optString("badStatus")
+                                + " bestDuring=" + BridgeRouter.formatScore(bestDuring)
+                                + " restored=" + restored
+                                + " best=" + (Double.isNaN(bestAfter) ? "none"
+                                        : BridgeRouter.formatScore(bestAfter)));
                         break;
                     }
                     case "track-viral-record": {
