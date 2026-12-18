@@ -401,8 +401,8 @@ public class ControlServer {
                         + "surface 기본 top100 (category:<카테고리명>도 가능). 응답에 "
                         + "captured_at·source(observed)·entries(순위·변동·카테고리)·"
                         + "pinned(고정 앱, 순위권 밖 표기 포함)가 들어간다. 오프라인이면 "
-                        + "마지막 성공 데이터에 stale=true가 붙는다. 서버 주소는 프로필 "
-                        + "rankingServerUrl로 주입하며, 미설정이면 오류를 돌려준다.",
+                        + "마지막 성공 데이터에 stale=true가 붙는다. 서버는 내장 기본 "
+                        + "서버를 쓰며 프로필 rankingServerUrl로 바꿀 수 있다.",
                 new JSONObject().put("surface", strProp("조회 표면 (선택, 기본 top100)")),
                 new String[]{}));
         tools.put(tool("push_kimchi_report",

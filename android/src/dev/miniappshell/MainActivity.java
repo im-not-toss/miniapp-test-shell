@@ -1856,8 +1856,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     //
     // 순위 서버 조회 표면. 고정 앱 상단 + TOP 100 목록, 기준 시각 표기.
     // 오프라인이면 마지막 성공 데이터 + 기준 시각을 보여준다 (빈 화면 없음).
-    // 서버 주소는 프로필 rankingServerUrl로 주입한다. 순위 조회는
-    // 텔레메트리에 포함하지 않는다.
+    // 서버는 내장 기본 서버를 쓰고 프로필 rankingServerUrl로 바꿀 수 있다.
+    // 순위 조회는 텔레메트리에 포함하지 않는다.
 
     private void renderRankings() {
         final int gen = ++consoleRenderGen;
@@ -1881,7 +1881,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     LinearLayout card = consoleCard();
                     consoleRow(card, "조회 실패",
                             String.valueOf(e.getMessage())
-                                    + "\n서버 주소는 프로필 rankingServerUrl로 설정해요",
+                                    + "\n서버 주소는 프로필 rankingServerUrl로 바꿀 수 있어요",
                             true, null);
                 });
             }

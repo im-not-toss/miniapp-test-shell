@@ -36,11 +36,12 @@ import javax.crypto.spec.SecretKeySpec;
  *      msg="GET\n<pathname+search>\n<timestamp>\n<nonce>"))
  * 응답은 captured_at + source "observed" + entries + pinned(고정 앱)를 담는다.
  *
- * 접속 설정은 프로필이 정본이다. rankingServerUrl 기본값은 비어 있고
- * (공개 빌드에는 서버 주소·비밀이 들어가지 않는다), rankingAppSignature가
- * 비어 있으면 앱 자기 서명 지문을 런타임에 계산해 보낸다. 지문은 공개
- * 정보이며 접근 통제가 아니라 남용 방지·레이트리밋 식별용이다. 서버 주소는
- * https를 강제한다 (http는 루프백 로컬 개발만 예외 — 토큰 평문 전송 방지).
+ * 접속 설정은 프로필이 정본이다. rankingServerUrl이 비어 있으면 내장
+ * 기본 서버(DEFAULT_SERVER_URL)를 쓰고, 프로필에 값이 있으면 그 값이
+ * 우선한다. rankingAppSignature가 비어 있으면 앱 자기 서명 지문을
+ * 런타임에 계산해 보낸다. 지문은 공개 정보이며 접근 통제가 아니라
+ * 남용 방지·레이트리밋 식별용이다. 서버 주소는 https를 강제한다
+ * (http는 루프백 로컬 개발만 예외 — 토큰 평문 전송 방지).
  *
  * 오프라인 폴백: 마지막 성공 응답을 files/rankings-cache-<surface>.json에
  * tmp+rename 원자 교체로 남기고, 조회 실패 시 그 데이터 + 기준 시각을
@@ -48,6 +49,12 @@ import javax.crypto.spec.SecretKeySpec;
  * 순위 조회는 텔레메트리에 포함하지 않는다.
  */
 public class RankingClient {
+
+    // 내장 기본 순위 서버. 프로필 rankingServerUrl이 비어 있으면 이 주소를
+    // 쓰고, 프로필에 값이 있으면 그 값이 우선한다. 주소는 공개 정보이고
+    // 비밀은 들어가지 않는다 (인증은 앱 서명 지문 + 단기 토큰).
+    public static final String DEFAULT_SERVER_URL =
+            "https://toss-ranking-server.k45414254.workers.dev";
 
     private final Context ctx;
     private final Profile profile;
@@ -65,6 +72,7 @@ public class RankingClient {
 
     private String serverUrl() {
         String u = profile.rankingServerUrl == null ? "" : profile.rankingServerUrl.trim();
+        if (u.isEmpty()) u = DEFAULT_SERVER_URL;
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
         return u;
     }

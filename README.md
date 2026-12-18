@@ -177,11 +177,12 @@ method, so it is not part of the bridge catalog
   outside the list. The tab shows the pinned apps first, then the TOP
   list, with the capture time on screen. Rankings are observations of
   displayed order, not an official chart.
-- No ranking data, server address, or secret ships in this repository or
-  the APK. The server URL is injected through the shell profile
-  (`rankingServerUrl`, empty by default; `rankingAppSignature` can pin a
-  fingerprint, otherwise the app computes its own). With no server
-  configured the tab says so instead of showing an empty screen.
+- A default ranking server ships in the shell, so the tab works out of
+  the box. The profile can point it elsewhere (`rankingServerUrl` —
+  empty means the built-in default; `rankingAppSignature` can pin a
+  fingerprint, otherwise the app computes its own). No ranking data or
+  secret ships in this repository or the APK — only the server address,
+  which is public information.
 - Offline fallback: the last successful response is cached in
   app-private storage; when a refresh fails, the tab (and the
   `get_rankings` MCP tool, also `shellctl rankings`) returns that data
