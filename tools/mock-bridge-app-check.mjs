@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// mock-bridge-app-check.mjs — 모의 tossBridge 실기기 검증 (테스트 기기 A 기본).
-// 예시 앱 번들을 셸에서 돌려 S4/S5 로직 경로를 결과 시나리오별로 대조한다.
+// mock-bridge-app-check.mjs — 모의 tossBridge 실기기 검증.
+// 대상 앱 번들을 셸에서 돌려 S4/S5 로직 경로를 결과 시나리오별로 대조한다.
 // 각 케이스: 프로필 주입 → eventLog 비우기 → 번들 푸시 → opened 횟수 0으로
 // 되돌리기 → 카드 4회 탭(1~3회차는 상세 열기, 4회차에 게이트) →
-// 광고 시청 버튼 탭 → app_ad_result + 토스트 + 상세 노출 + opened 횟수를 대조한다.
+// 광고 시청 버튼 탭 → ad_result eventLog + 토스트 + 상세 노출 + opened 횟수를 대조한다.
 // 게이트는 opened 횟수가 탭 시점에 3의 배수일 때 열리므로(3회 열람 뒤 4번째 탭),
 // 0부터 시작해야 4번째 탭에서 게이트가 열린다. sessionStorage는 번들 재푸시에도
 // 유지되므로 케이스마다 0으로 되돌리고 새로고침한다.
@@ -11,9 +11,10 @@
 // 오래된 1건(i=0)이 버려지고 최신 500건(i=1..500)이 순서대로 남는지 대조한다.
 //
 // 사용:
-//   ADB=~/workspace/tools/platform-tools/adb \
-//   node tools/mock-bridge-app-check.mjs [--device 127.0.0.1:15672] [--ait <path>]
-// 성공하면 "ISSUEMOA MOCK BRIDGE OK (n/n)"를 찍고 0으로 끝나고,
+//   node tools/mock-bridge-app-check.mjs --ait <번들 경로> [--device <adb 주소>]
+// 대상 앱의 sessionStorage 키·eventLog 이름이 기본값과 다르면
+// MOCK_BRIDGE_OPENED_KEY, MOCK_BRIDGE_AD_LOG 환경변수로 지정한다.
+// 성공하면 "MOCK BRIDGE APP OK (n/n)"를 찍고 0으로 끝나고,
 // 실패하면 실패 케이스를 찍고 1로 끝난다. 실패해도 프로필은 기본값으로 되돌린다.
 
 import { execFile } from 'node:child_process';
@@ -22,8 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-process.env.PATH = `${path.resolve(process.env.HOME, 'workspace/tools/platform-tools')}:${process.env.PATH}`;
-if (!process.env.ADB) process.env.ADB = path.resolve(process.env.HOME, 'workspace/tools/platform-tools/adb');
+// adb 위치: ADB 환경변수 우선, 없으면 PATH의 adb를 쓴다.
+if (!process.env.ADB) process.env.ADB = 'adb';
 
 const { connectCdp, sleep } = await import('./cdp-lib.mjs');
 
@@ -38,8 +39,10 @@ const opt = (name, def) => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : def;
 };
 const DEVICE = opt('--device', '127.0.0.1:15672');
-const AIT = opt('--ait', path.resolve(process.env.HOME,
-  'workspace/example-site-web/app-factory/app-ait/app.ait'));
+const AIT = opt('--ait', process.env.MOCK_BRIDGE_AIT || '');
+const OPENED_KEY = process.env.MOCK_BRIDGE_OPENED_KEY || 'example:opened';
+const AD_LOG = process.env.MOCK_BRIDGE_AD_LOG || 'example_ad_result';
+if (!AIT) { console.error('usage: --ait <bundle path> (or MOCK_BRIDGE_AIT)'); process.exit(2); }
 const CDP_PORT = 19002;
 
 if (!fs.existsSync(AIT)) { console.error('ait not found: ' + AIT); process.exit(2); }
@@ -136,7 +139,7 @@ async function runCase(c) {
     }
     // opened 횟수를 0으로 되돌린다. 앱은 부팅 때 sessionStorage를 한 번만 읽어
     // 메모리에 두므로, 값을 바꾼 뒤 페이지를 새로고침해 다시 읽게 한다.
-    await evaluate(`sessionStorage.setItem('app:opened', '0');
+    await evaluate(`sessionStorage.setItem(${JSON.stringify(OPENED_KEY)}, '0');
       setTimeout(function () { location.reload(); }, 300);`);
     await sleep(2500);
     try { ws.close(); } catch {}
@@ -162,10 +165,10 @@ async function runCase(c) {
       toastHidden: document.getElementById('toast').hidden,
       detailHidden: document.getElementById('view-detail').hidden,
       gateHidden: document.getElementById('gate').hidden,
-      opened: sessionStorage.getItem('app:opened') })`);
-    const logs = await shellctl('event-log', '--name', 'app_ad_result');
+      opened: sessionStorage.getItem(${JSON.stringify(OPENED_KEY)}) })`);
+    const logs = await shellctl('event-log', '--name', AD_LOG);
     const results = (logs.events || []).map((e) => e.params && e.params.result);
-    check(c.name + ` — app_ad_result=${c.expect.result}`,
+    check(c.name + ` — ad_result=${c.expect.result}`,
       results.length === 1 && results[0] === c.expect.result, JSON.stringify(results));
     check(c.name + ` — toast shown ${c.expect.toast} time(s)`,
       c.expect.toast === 0 ? state.toast === '' : state.toast.length > 0,
@@ -196,7 +199,7 @@ async function runEviction() {
     check('eventlog-eviction — mock bridge injected in WebView', mock === true,
       `mock=${mock}`);
     // 501건 eventLog를 10건씩 끊어 순차 await로 보낸다.
-    // 실측(테스트 기기 A, 2026-12-16): eventLog 왕복이 건당 약 0.4~0.9초라
+    // 실측(테스트 기기): eventLog 왕복이 건당 약 0.4~0.9초라
     // 100건 병렬은 브릿지 경합으로 30초를 넘겨 타임아웃된다.
     // 10건씩 순차면 청크당 약 4~9초로 evaluate 20초·send 30초 안에 든다.
     // 51회 evaluate로 약 4~5분 걸린다.
@@ -242,7 +245,7 @@ try {
 }
 
 if (failures) {
-  console.error(`ISSUEMOA MOCK BRIDGE FAIL (${failures} failure(s))`);
+  console.error(`MOCK BRIDGE APP FAIL (${failures} failure(s))`);
   process.exit(1);
 }
-console.log(`ISSUEMOA MOCK BRIDGE OK (${CASES.length + 1}/${CASES.length + 1} cases)`);
+console.log(`MOCK BRIDGE APP OK (${CASES.length + 1}/${CASES.length + 1} cases)`);
