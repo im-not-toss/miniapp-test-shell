@@ -3,7 +3,7 @@
 // 세 단계:
 //  A. 심 계약: android/assets/mock-toss-bridge.js를 vm에서 돌려
 //     tossBridgeCall 왕복·에러 복원·구독 라우팅을 대조한다.
-//  B. 앱 분기: 실제 예시 앱 dist 스크립트를 가짜 DOM + 모의 브릿지 +
+//  B. 앱 분기: 실제 대상 앱 dist 스크립트를 가짜 DOM + 모의 브릿지 +
 //     BridgeRouter와 같은 결과 분기를 내는 스크립트 호스트 위에서 돌려
 //     S4/S5 로직 경로(광고 결과별 fail-open·토스트·eventLog)를 대조한다.
 //  C. eventLog 상한: BridgeRouter(MAX_EVENT_LOG=500)와 같은
@@ -12,7 +12,10 @@
 //     (실 Java 검증은 tools/mock-bridge-app-check.mjs의
 //     eventlog-eviction 케이스가 실기기에서 한다.)
 //
-// 사용: node tools/mock-bridge-check.mjs
+// 사용: MOCK_BRIDGE_DIST=<앱 dist index.html> node tools/mock-bridge-check.mjs
+//   대상 앱의 sessionStorage 키·eventLog 이름이 기본값과 다르면
+//   MOCK_BRIDGE_OPENED_KEY, MOCK_BRIDGE_AD_LOG로 지정한다.
+//   MOCK_BRIDGE_DIST가 없으면 B는 건너뛰고 A·C만 검증한다.
 // 성공하면 "MOCK BRIDGE OK (A n/n, B n/n)"를 찍고 0으로 끝나고,
 // 실패하면 첫 실패를 stderr에 찍고 1로 끝난다.
 
@@ -23,8 +26,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHIM = fs.readFileSync(path.join(ROOT, 'android/assets/mock-toss-bridge.js'), 'utf8');
-const DIST = fs.readFileSync(
-  path.join(process.env.HOME, 'workspace/example-site-web/app-factory/app-ait/dist/index.html'), 'utf8');
+const DIST_PATH = process.env.MOCK_BRIDGE_DIST || '';
+const DIST = DIST_PATH ? fs.readFileSync(DIST_PATH, 'utf8') : null;
+const OPENED_KEY = process.env.MOCK_BRIDGE_OPENED_KEY || 'example:opened';
+const AD_LOG = process.env.MOCK_BRIDGE_AD_LOG || 'example_ad_result';
 
 let failures = 0;
 function check(name, cond, detail = '') {
@@ -262,7 +267,7 @@ const FEED = {
 async function runAppCase(c) {
   const dom = makeDom();
   const localStorage = makeStorage();
-  const sessionStorage = makeStorage({ 'app:opened': '3' });
+  const sessionStorage = makeStorage({ [OPENED_KEY]: '3' });
   const toastEl = dom.document.getElementById('toast');
   let toastShows = 0;
   Object.defineProperty(toastEl, 'textContent', {
@@ -314,8 +319,8 @@ async function runAppCase(c) {
   if (c.adsEnabled && gate.hidden !== false) throw new Error('gate did not open');
   if (!c.adsEnabled) {
     return { host, toastShows, detailHidden: dom.document.getElementById('view-detail').hidden,
-      opened: sessionStorage.getItem('app:opened'),
-      adResults: host.eventLogs.filter((e) => e.log_name === 'app_ad_result') };
+      opened: sessionStorage.getItem(OPENED_KEY),
+      adResults: host.eventLogs.filter((e) => e.log_name === AD_LOG) };
   }
   dom.document.getElementById('gate-watch').click(); // runAd
   await sleep(120);
@@ -325,12 +330,16 @@ async function runAppCase(c) {
     toastText: toastEl.textContent,
     detailHidden: dom.document.getElementById('view-detail').hidden,
     gateHidden: gate.hidden,
-    opened: sessionStorage.getItem('app:opened'),
-    adResults: host.eventLogs.filter((e) => e.log_name === 'app_ad_result'),
+    opened: sessionStorage.getItem(OPENED_KEY),
+    adResults: host.eventLogs.filter((e) => e.log_name === AD_LOG),
   };
 }
 
 async function partB() {
+  if (!DIST) {
+    console.log('B. skipped (MOCK_BRIDGE_DIST not set)');
+    return;
+  }
   console.log('B. app ad-gate branches (real dist script + mock bridge)');
   const cases = [
     { name: 'shown: load loaded + show shown',
@@ -364,7 +373,7 @@ async function partB() {
         JSON.stringify({ detailHidden: r.detailHidden, adResults: r.adResults.length, opened: r.opened }));
       continue;
     }
-    check(prefix + ' — app_ad_result=' + c.expect.result,
+    check(prefix + ' — ad_result=' + c.expect.result,
       r.adResults.length === 1 && r.adResults[0].params.result === c.expect.result,
       JSON.stringify(r.adResults.map((e) => e.params)));
     check(prefix + ' — toast shown ' + c.expect.toast + ' time(s)',

@@ -2609,7 +2609,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
      * 읽기에 실패하면 빈 문자열을 돌려줘 주입 없이 진행한다 (기존 거동).
      * 바이트→문자열 변환은 new String(bytes, UTF_8) 형태를 쓴다.
      * ByteArrayOutputStream.toString(Charset)은 API 33+ 전용이라
-     * 테스트 기기 A(API 28)에서는 NoSuchMethodError로 죽는다. 이 메서드는
+     * API 28 기기에서는 NoSuchMethodError로 죽는다. 이 메서드는
      * ea9f6dc에서 처음 들어올 때부터 이 안전한 형태였고, 별도 수정
      * 커밋은 없다 (추적: git log -S 'toString(StandardCharsets' 무결과). */
     private String mockBridgeJsCache;
