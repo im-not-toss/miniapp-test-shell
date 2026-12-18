@@ -155,6 +155,19 @@ shows the connection state and token expiry. Scope of this connection: the
 official console MCP tools — bundle upload, test push, review request,
 metrics. Final release and other web-only actions are out of scope.
 
+Once connected, the home screen lists the registered apps
+(`workspace_list`). Tapping an app opens its version list
+(`bundle_list`, with the live version marked via
+`bundle_get_live_version`); tapping "최신 테스트" (latest test) jumps
+straight to testing the newest build in the shell. The official console
+tools have no bundle download — `bundle_list` and
+`bundle_get_live_version` return metadata only — so in-shell run/test
+works for bundles already on the device (matched by deployment ID).
+When the bundle is not on the device, the shell says so instead of
+pretending to fetch it. "테스트 푸시 (실토스)" is different: it calls
+`bundle_test_push`, which returns a private link for the real host app,
+not a bundle the shell can run.
+
 ## 순위 표면 (rankings surface)
 
 The console screen has three tabs: 앱 (console MCP, above), 순위
