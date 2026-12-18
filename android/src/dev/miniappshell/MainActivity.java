@@ -1666,6 +1666,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         }
         Uri data = intent.getData();
         if (data != null && (Intent.ACTION_VIEW.equals(intent.getAction()))) {
+            if ("intoss-private".equals(data.getScheme())) {
+                handlePrivateLink(data);
+                return true;
+            }
             String path = String.valueOf(data);
             if (path.endsWith(".ait") || path.contains("content://")) {
                 new Thread(() -> {
@@ -2655,6 +2659,44 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         btns.add(new DialogBtn("닫기", BLUE, true, null));
         styledDialog(item.optString("versionName", "빌드"),
                 dialogMessage(b.toString()), btns.toArray(new DialogBtn[0]));
+    }
+
+    /**
+     * 콘솔 테스트 전용 딥링크(intoss-private://<appName>?_deploymentId=<uuid>)
+     * 가로채기. 링크는 deploymentId만 실어 나르고 번들 바이트는 주지
+     * 않는다. 콘솔 MCP에 번들 다운로드 도구가 없고, 실토스 앱은 로그인한
+     * 본인 계정으로 서버에서 받아 실행한다. 그래서 셸은 기기에 이미 있는
+     * 번들을 deploymentId로 찾아 실행·판정하고, 없으면 그 사실을 안내한다.
+     */
+    private void handlePrivateLink(final Uri data) {
+        final String appName = data.getHost() == null ? "" : data.getHost();
+        final String dep = data.getQueryParameter("_deploymentId");
+        bridgeLog.add("host", "private-link",
+                appName + " dep=" + (dep == null ? "(없음)" : dep));
+        if (dep == null || dep.isEmpty()) {
+            styledDialog("테스트 링크",
+                    dialogMessage("링크에 deploymentId가 없어요.\n"
+                            + "콘솔 테스트 푸시가 돌려준 링크 그대로 열어 주세요."),
+                    new DialogBtn("닫기", BLUE, true, null));
+            return;
+        }
+        new Thread(() -> {
+            AppCatalog.LocalBundle lb =
+                    AppCatalog.localBundlesByDeployment(this).get(dep);
+            if (lb != null) {
+                runLocalBundleWithTests(lb);
+                return;
+            }
+            runOnUiThread(() -> styledDialog("테스트 링크",
+                    dialogMessage(appName + " 번들이 이 기기에 없어요.\n\n"
+                            + "테스트 링크는 번들을 내려받지 못해요. 콘솔에는 "
+                            + "번들 다운로드 경로가 없고, 실토스 앱은 로그인한 "
+                            + "본인 계정으로만 번들을 받아요.\n\n"
+                            + "셸에서 테스트하려면 같은 번들을 먼저 기기에 넣어 "
+                            + "주세요 (shellctl push, 번들 열기, URL 열기). "
+                            + "넣은 뒤 이 링크를 다시 열면 바로 실행·판정해요."),
+                    new DialogBtn("닫기", BLUE, true, null)));
+        }, "private-link").start();
     }
 
     private void runLocalBundle(final AppCatalog.LocalBundle lb) {
