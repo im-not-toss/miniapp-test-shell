@@ -154,7 +154,7 @@ report.checks.eventLog = await evalJs(
 report.checks.shareLink = await evalJs(
   `window.__shellTest.call('getTossShareLink', [{ url: 'intoss://daily-fortune', ogImageUrl: '' }]).then(function (v) { return 'resolved:' + JSON.stringify(v); }).catch(function (e) { return 'rejected:' + e.message; });`,
   true);
-report.checks.unimplemented = await evalJs(
+report.checks.networkStatus = await evalJs(
   `window.__shellTest.call('getNetworkStatus', []).then(function (v) { return 'resolved:' + JSON.stringify(v); }).catch(function (e) { return 'rejected:' + e.message; });`,
   true);
 
@@ -167,6 +167,30 @@ window.__shellTest.call('__subscribeAppEvent', [{ method: 'loadFullScreenAd', su
 `);
 await sleep(1800);
 report.checks.adLoadedEvent = await evalJs(`JSON.stringify(window.__shellTest.events)`);
+
+// 상수 정직성: iOS 전용 API 지원 상수는 false, safeAreaInsets는 숫자 4방향
+report.checks.constants = await evalJs(`JSON.stringify({
+  isGetDeclaredAgeRangeSupported:
+    window.__appsInTossConstants.isGetDeclaredAgeRangeSupported,
+  safeAreaInsets: window.__appsInTossConstants.safeAreaInsets
+})`);
+report.checks.constants = JSON.parse(report.checks.constants);
+
+// trackViral 왕복 (기록은 get_event_log로 대조)
+report.checks.trackViral = await evalJs(
+  `window.__shellTest.call('trackViral', [{ eventName: 'shell_verify' }]).then(function (v) { return 'resolved:' + JSON.stringify(v); }).catch(function (e) { return 'rejected:' + e.message; });`,
+  true);
+
+// 구독 이벤트: showFullScreenAd → requested가 첫 이벤트여야 한다
+const eventsBeforeShow = await evalJs(`window.__shellTest.events.length`);
+await evalJs(`
+window.__shellTest.call('__subscribeAppEvent', [{ method: 'showFullScreenAd', subscriptionId: 'verify-sub-2', params: { adGroupId: 'verify' } }]).then(function () { return 1; });
+`);
+await sleep(2800);
+report.checks.adShowEvents = await evalJs(
+  `JSON.stringify(window.__shellTest.events.slice(${eventsBeforeShow}).map(function (e) { return e.payload && e.payload.type; }))`);
+report.checks.adShowEvents = JSON.parse(report.checks.adShowEvents);
+report.checks.adShowRequestedFirst = report.checks.adShowEvents[0] === 'requested';
 
 // 4) closeView 왕복 (마지막 — 페이지가 셸 홈으로 바뀐다)
 report.checks.closeView = await evalJs(

@@ -26,11 +26,14 @@ contract, and the shell's implementation status are listed in
 not implemented — that is a deliberate clean-room rule, not an omission.
 
 Current status (counted from the code, see the catalog): all 97 inventory
-items are implemented — tier 1 (27, real behavior), tier 2 (32, device-local:
-real clipboard/storage/location/contacts/photos/permissions), tier 3 (38,
-server/account features reproduced as contract-shaped mocks driven by the
-mock profile). Methods outside the catalog are logged and answered with the
-contract-shaped error response.
+items are implemented — 58 with real on-device behavior, 37 as
+contract-shaped mocks for server/account features (with closest-real local
+behavior where the device can provide it: a real contacts picker, a local
+leaderboard best score, in-memory analytics records), and 2 log-only items
+where a no-op is the contract answer (an iOS-only API, an await-only signing
+call). Mocks never claim server effects: no real ad serving, payment, login,
+or reward delivery happens in the shell. Methods outside the catalog are
+logged and answered with the contract-shaped error response.
 
 ## Design principles
 
@@ -114,7 +117,7 @@ bundled CLI) drives the phone directly — no middleware, no screen scraping.
   | `clear_event_log` | Clear the in-memory `eventLog` records |
   | `set_profile` | Patch the mock profile (`adLoadOutcome`, `adShowOutcome`, `adLoadSupported`, `adShowSupported`, `adLoadDelayMs`, `adShowDurationMs`, `adReward`, `rankingServerUrl`, `rankingAppSignature`); applies to the next ad subscription, constants to the next page load |
   | `get_probe_dump` | Device/WebView/screen/safe-area probe dump |
-  | `run_test_cases` | Run built-in cases (probe, storage/clipboard round-trips, network status) and return pass/fail per case |
+  | `run_test_cases` | Run built-in cases (probe, storage/clipboard round-trips, network status, constants, safe-area insets, local leaderboard, trackViral record) and return pass/fail per case |
   | `console_auth_start` | Start the console OAuth flow in the app (Custom Tab) |
   | `console_auth_status` | Console connection state (never returns token values) |
   | `console_auth_clear` | Disconnect: deletes the stored console tokens |

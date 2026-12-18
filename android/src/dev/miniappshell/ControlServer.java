@@ -357,7 +357,9 @@ public class ControlServer {
                 "기기·웹뷰 환경 지문(모델·OS·WebView 버전·화면·SafeArea·UA)을 JSON으로 돌려준다.",
                 new JSONObject(), new String[]{}));
         tools.put(tool("run_test_cases",
-                "셸 내장 케이스(probe, storage-roundtrip, clipboard-roundtrip, network-status)를 "
+                "셸 내장 케이스(probe, storage-roundtrip, clipboard-roundtrip, network-status, "
+                        + "constants-declared-age, safe-area-insets, leaderboard-local, "
+                        + "track-viral-record)를 "
                         + "실행하고 케이스별 pass/detail 판정을 돌려준다. cases를 비우면 전부 실행.",
                 new JSONObject().put("cases", new JSONObject()
                         .put("type", "array")

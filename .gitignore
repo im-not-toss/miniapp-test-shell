@@ -15,3 +15,8 @@ files/profile.json
 
 # Deployment-specific scrub patterns (see tools/scrub-check.sh).
 .scrub-extra.txt
+
+# Local per-app test drivers (machine-specific paths; never committed).
+tools/*-driver*.mjs
+tools/*-shots.mjs
+tools/parcel-reset.mjs

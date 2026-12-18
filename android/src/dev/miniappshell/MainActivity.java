@@ -29,6 +29,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -178,6 +179,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private static final int REQ_CAMERA = 44;
     private static final int REQ_ALBUM = 45;
     private static final int REQ_NOTIF = 46;
+    private static final int REQ_CONTACTS = 47;
 
     private ControlServer controlServer;
     private Telemetry telemetry;
@@ -187,6 +189,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private TextView consoleLine;
     private BridgeRouter.AlbumPickCallback albumPickCallback;
     private BridgeRouter.CameraCallback cameraCallback;
+    private BridgeRouter.ContactsPickCallback contactsPickCallback;
+    /** 최근 적용된 WindowInsets (2-09 실측용). 인셋 리스너가 갱신한다. */
+    private volatile WindowInsets lastWindowInsets;
     private Runnable permCallback;
     /** 3-24 알림 권한 요청의 대기 콜백들. 동시 요청이 겹쳐도 전부 결과를 받는다. */
     private final ArrayList<BridgeRouter.PermissionResultCallback> notifPermCallbacks =
@@ -483,6 +488,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
         lastInsetsJson = safeAreaInsetsJson().toString();
         root.setOnApplyWindowInsetsListener((v, insets) -> {
+            lastWindowInsets = insets;
             v.post(() -> {
                 String now = safeAreaInsetsJson().toString();
                 if (!now.equals(lastInsetsJson)) {
@@ -1241,6 +1247,17 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             }
             if (uris.isEmpty()) cb.onCancelled();
             else cb.onPicked(uris);
+        } else if (requestCode == REQ_CONTACTS) {
+            BridgeRouter.ContactsPickCallback cb = contactsPickCallback;
+            contactsPickCallback = null;
+            if (cb == null) return;
+            int count = 0;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) count = data.getClipData().getItemCount();
+                else if (uri != null) count = 1;
+            }
+            if (count > 0) cb.onPicked(count);
+            else cb.onCancelled();
         } else if (requestCode == REQ_CAMERA) {
             BridgeRouter.CameraCallback cb = cameraCallback;
             cameraCallback = null;
@@ -2570,7 +2587,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             c.put("isRequestReviewSupported", true);
             c.put("isFetchAlbumItemsSupported", true);
             c.put("isGetConsentedUserDataSupported", true);
-            c.put("isGetDeclaredAgeRangeSupported", true);
+            // getDeclaredAgeRange는 iOS 전용 API라 안드로이드 정직한 값은 false다.
+            // 직접 호출 시 핸들러가 UNSUPPORTED_OS(계약 status 유니온)를 돌려준다.
+            c.put("isGetDeclaredAgeRangeSupported", false);
             c.put("isGetCachedStatusAppsInTossAdmobSupported", true);
             c.put("isLoadAppsInTossAdmobSupported", true);
             c.put("isShowAppsInTossAdmobSupported", true);
@@ -2986,6 +3005,24 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     }
 
     @Override
+    public void pickContacts(BridgeRouter.ContactsPickCallback cb) {
+        // 3-19: 시스템 연락처 피커. READ_CONTACTS 권한 없이 선택만 받고,
+        // 연락처 내용은 읽지 않는다 (개수만 콜백).
+        runOnUiThread(() -> {
+            contactsPickCallback = cb;
+            Intent pick = new Intent(Intent.ACTION_PICK,
+                    android.provider.ContactsContract.Contacts.CONTENT_URI);
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(pick, REQ_CONTACTS);
+            } catch (Exception e) {
+                contactsPickCallback = null;
+                cb.onCancelled();
+            }
+        });
+    }
+
+    @Override
     public void captureCamera(BridgeRouter.CameraCallback cb) {
         runOnUiThread(() -> {
             try {
@@ -3169,10 +3206,28 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     @Override
     public JSONObject safeAreaInsetsJson() {
-        // 리소스 디멘션 기반 실측 근사 (상태바·내비게이션 바 높이, dp).
+        // 2-09: API 30+에서는 WindowInsets(systemBars+displayCutout) 실측값(dp).
+        // 인셋을 아직 못 받았거나 API 26-29면 리소스 디멘션 근사로 폴백한다.
         JSONObject o = new JSONObject();
         try {
             float d = getResources().getDisplayMetrics().density;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsets insets = lastWindowInsets;
+                if (insets == null && getWindow() != null
+                        && getWindow().getDecorView() != null) {
+                    insets = getWindow().getDecorView().getRootWindowInsets();
+                }
+                if (insets != null) {
+                    android.graphics.Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars()
+                                    | WindowInsets.Type.displayCutout());
+                    o.put("top", Math.round(bars.top / d));
+                    o.put("left", Math.round(bars.left / d));
+                    o.put("right", Math.round(bars.right / d));
+                    o.put("bottom", Math.round(bars.bottom / d));
+                    return o;
+                }
+            }
             int statusId = getResources().getIdentifier("status_bar_height", "dimen", "android");
             int navId = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
             int top = statusId > 0 ? Math.round(getResources().getDimensionPixelSize(statusId) / d) : 0;
@@ -3368,6 +3423,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             ids.add("storage-roundtrip");
             ids.add("clipboard-roundtrip");
             ids.add("network-status");
+            ids.add("constants-declared-age");
+            ids.add("safe-area-insets");
+            ids.add("leaderboard-local");
+            ids.add("track-viral-record");
         }
         JSONArray cases = new JSONArray();
         DeviceBridge device = router.device();
@@ -3402,8 +3461,82 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     }
                     case "network-status": {
                         String s = device.networkStatus();
-                        c.put("pass", s != null && !s.isEmpty());
+                        boolean inUnion = "OFFLINE".equals(s) || "WIFI".equals(s)
+                                || "2G".equals(s) || "3G".equals(s) || "4G".equals(s)
+                                || "5G".equals(s) || "WWAN".equals(s)
+                                || "UNKNOWN".equals(s);
+                        c.put("pass", inUnion);
                         c.put("detail", s);
+                        break;
+                    }
+                    case "constants-declared-age": {
+                        // A1: iOS 전용 API 지원 상수는 안드로이드에서 false가 정답.
+                        String js = bootstrapJs();
+                        boolean ok = js.contains(
+                                "\"isGetDeclaredAgeRangeSupported\":false");
+                        c.put("pass", ok);
+                        c.put("detail", ok ? "isGetDeclaredAgeRangeSupported=false"
+                                : "constant is not false");
+                        break;
+                    }
+                    case "safe-area-insets": {
+                        JSONObject insets = safeAreaInsetsJson();
+                        boolean ok = insets.has("top") && insets.has("left")
+                                && insets.has("right") && insets.has("bottom")
+                                && insets.optInt("top", -1) >= 0
+                                && insets.optInt("left", -1) >= 0
+                                && insets.optInt("right", -1) >= 0
+                                && insets.optInt("bottom", -1) >= 0;
+                        c.put("pass", ok);
+                        c.put("detail", insets.toString()
+                                + (Build.VERSION.SDK_INT >= 30
+                                        ? " (WindowInsets)" : " (resource fallback)"));
+                        break;
+                    }
+                    case "leaderboard-local": {
+                        // 3-30: 로컬 최고기록 저장 + 파싱 불가 상태코드.
+                        // 자가 테스트는 실기록을 스냅샷·복원해 오염시키지 않는다.
+                        double bestBefore = router.leaderboardBest();
+                        int countBefore = router.leaderboardSubmitCount();
+                        JSONObject st = router.leaderboardSelfTest();
+                        double bestDuring = Double.longBitsToDouble(
+                                st.optLong("bestDuringBits",
+                                        Double.doubleToRawLongBits(Double.NaN)));
+                        double bestAfter = router.leaderboardBest();
+                        int countAfter = router.leaderboardSubmitCount();
+                        boolean restored = Double.doubleToRawLongBits(bestBefore)
+                                == Double.doubleToRawLongBits(bestAfter)
+                                && countBefore == countAfter;
+                        boolean ok = "SUCCESS".equals(st.optString("okStatus"))
+                                && "UNPARSABLE_SCORE".equals(st.optString("badStatus"))
+                                && !Double.isNaN(bestDuring) && bestDuring >= 12345
+                                && restored;
+                        c.put("pass", ok);
+                        c.put("detail", "submit=" + st.optString("okStatus")
+                                + " bad=" + st.optString("badStatus")
+                                + " bestDuring=" + BridgeRouter.formatScore(bestDuring)
+                                + " restored=" + restored
+                                + " best=" + (Double.isNaN(bestAfter) ? "none"
+                                        : BridgeRouter.formatScore(bestAfter)));
+                        break;
+                    }
+                    case "track-viral-record": {
+                        // 3-22: trackViral이 eventLog 스토어에 기록되는지.
+                        JSONObject arg = new JSONObject();
+                        arg.put("eventName", "__shell_selftest__");
+                        router.recordTrackViral(arg);
+                        JSONArray recs = router.eventLogSnapshot("trackViral");
+                        boolean found = false;
+                        for (int i = 0; i < recs.length(); i++) {
+                            JSONObject params = recs.getJSONObject(i)
+                                    .optJSONObject("params");
+                            if (params != null && "__shell_selftest__".equals(
+                                    params.optString("eventName", ""))) {
+                                found = true;
+                            }
+                        }
+                        c.put("pass", found);
+                        c.put("detail", "trackViral records=" + recs.length());
                         break;
                     }
                     default:

@@ -59,6 +59,12 @@ public class BridgeRouter {
         void onCancelled();
     }
 
+    /** 시스템 연락처 피커 결과. 개인정보는 넘기지 않고 선택 개수만 돌려준다. 3-19용. */
+    public interface ContactsPickCallback {
+        void onPicked(int count);
+        void onCancelled();
+    }
+
     /** 단일 런타임 권한 요청의 결과 콜백. 3-24 알림 동의용. */
     public interface PermissionResultCallback {
         void onResult(boolean granted);
@@ -95,6 +101,9 @@ public class BridgeRouter {
         void openPdfViewer(byte[] pdfData, String fileName, PdfViewerCallback cb);
 
         void pickAlbumItems(boolean allowVideo, AlbumPickCallback cb);
+
+        /** 시스템 연락처 피커(ACTION_PICK). 선택 개수만 콜백으로 돌려준다. 3-19용. */
+        void pickContacts(ContactsPickCallback cb);
 
         void captureCamera(CameraCallback cb);
 
@@ -312,6 +321,112 @@ public class BridgeRouter {
         synchronized (eventLogRecords) {
             eventLogRecords.clear();
         }
+    }
+
+    /**
+     * 3-22 trackViral 기록. 서버 추적은 없으므로 eventLog와 같은 인메모리
+     * 스토어에 log_name="trackViral"로 적재한다 (get_event_log 대조 가능).
+     */
+    public void recordTrackViral(JSONObject arg0) {
+        try {
+            JSONObject rec = new JSONObject();
+            rec.put("ts", System.currentTimeMillis());
+            rec.put("log_name", "trackViral");
+            rec.put("log_type", "viral");
+            rec.put("params", arg0 == null ? new JSONObject() : arg0);
+            synchronized (eventLogRecords) {
+                eventLogRecords.add(rec);
+                while (eventLogRecords.size() > MAX_EVENT_LOG) {
+                    eventLogRecords.remove(0);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ------------------------------------------------- 3-30 리더보드 로컬 기록
+    // 서버 리더보드는 없다. 점수를 기기 로컬 최고기록으로 저장하고,
+    // 파싱 불가 점수는 계약 상태코드 UNPARSABLE_SCORE로 돌려준다.
+
+    private android.content.SharedPreferences gamePrefs() {
+        return ctx.getSharedPreferences("shell-game", Context.MODE_PRIVATE);
+    }
+
+    /** 점수 제출. 계약 상태코드(SUCCESS|UNPARSABLE_SCORE)를 돌려준다. */
+    public String submitLeaderboardScore(String scoreText) {
+        double score;
+        try {
+            score = Double.parseDouble(scoreText == null ? "" : scoreText.trim());
+        } catch (Exception e) {
+            return "UNPARSABLE_SCORE";
+        }
+        if (Double.isNaN(score) || Double.isInfinite(score)) return "UNPARSABLE_SCORE";
+        android.content.SharedPreferences p = gamePrefs();
+        double best = Double.longBitsToDouble(
+                p.getLong("leaderboardBestBits", Double.doubleToRawLongBits(Double.NaN)));
+        android.content.SharedPreferences.Editor ed = p.edit();
+        if (Double.isNaN(best) || score > best) {
+            ed.putLong("leaderboardBestBits", Double.doubleToRawLongBits(score));
+        }
+        ed.putLong("leaderboardLastBits", Double.doubleToRawLongBits(score));
+        ed.putInt("leaderboardSubmitCount", p.getInt("leaderboardSubmitCount", 0) + 1);
+        ed.putLong("leaderboardUpdatedAt", System.currentTimeMillis());
+        ed.apply();
+        return "SUCCESS";
+    }
+
+    /** 로컬 최고기록. 제출 이력이 없으면 NaN. */
+    public double leaderboardBest() {
+        return Double.longBitsToDouble(gamePrefs().getLong(
+                "leaderboardBestBits", Double.doubleToRawLongBits(Double.NaN)));
+    }
+
+    public int leaderboardSubmitCount() {
+        return gamePrefs().getInt("leaderboardSubmitCount", 0);
+    }
+
+    /**
+     * 내장 케이스용 자가 테스트. 실기록을 스냅샷했다가 테스트 제출 뒤
+     * 그대로 복원해, 케이스 실행이 로컬 최고기록을 오염시키지 않는다.
+     * 반환: {okStatus, badStatus, bestDuring, restoredBestBits}
+     * restoredBestBits는 복원 뒤 최고기록의 raw bits (이력 없으면 NaN bits).
+     */
+    public JSONObject leaderboardSelfTest() throws Exception {
+        android.content.SharedPreferences p = gamePrefs();
+        String[] longKeys = {"leaderboardBestBits", "leaderboardLastBits",
+                "leaderboardUpdatedAt"};
+        java.util.Map<String, Long> savedLongs = new java.util.HashMap<>();
+        for (String k : longKeys) {
+            if (p.contains(k)) savedLongs.put(k, p.getLong(k, 0L));
+        }
+        boolean hadCount = p.contains("leaderboardSubmitCount");
+        int savedCount = p.getInt("leaderboardSubmitCount", 0);
+        try {
+            String okStatus = submitLeaderboardScore("12345");
+            String badStatus = submitLeaderboardScore("not-a-score");
+            double bestDuring = leaderboardBest();
+            JSONObject o = new JSONObject();
+            o.put("okStatus", okStatus);
+            o.put("badStatus", badStatus);
+            o.put("bestDuringBits", Double.doubleToRawLongBits(bestDuring));
+            return o;
+        } finally {
+            android.content.SharedPreferences.Editor ed = p.edit();
+            for (String k : longKeys) {
+                if (savedLongs.containsKey(k)) ed.putLong(k, savedLongs.get(k));
+                else ed.remove(k);
+            }
+            if (hadCount) ed.putInt("leaderboardSubmitCount", savedCount);
+            else ed.remove("leaderboardSubmitCount");
+            ed.commit();
+        }
+    }
+
+    static String formatScore(double v) {
+        if (v == Math.floor(v) && !Double.isInfinite(v)) {
+            return String.valueOf((long) v);
+        }
+        return String.valueOf(v);
     }
 
     private void fireEventRaw(Subscription sub, String payloadJson) {
@@ -918,6 +1033,9 @@ public class BridgeRouter {
                 break;
             }
             case "trackViral":
+                // 3-22: 서버 추적 없음. eventLog 스토어에 기록해 대조 가능하게 한다.
+                recordTrackViral(arg0);
+                log.add("in", "trackViral", arg0 == null ? "" : arg0.toString());
                 respond(bridgeId, method, eventId, "null", false);
                 break;
             case "requestMiniAppReview":
@@ -951,15 +1069,26 @@ public class BridgeRouter {
                         Boolean.TRUE.equals(admobLoaded.get(adGroupId)));
                 break;
             }
-            case "openGameCenterLeaderboard":
-                host.showMockPanel("게임센터 리더보드", "셸 목업 리더보드예요.",
+            case "openGameCenterLeaderboard": {
+                // 3-29: 서버 리더보드 없음. 로컬 최고기록(3-30)을 패널에 보여준다.
+                double best = leaderboardBest();
+                String body = Double.isNaN(best)
+                        ? "셸 목업 리더보드예요. 아직 제출된 점수가 없어요."
+                        : "셸 로컬 최고기록: " + formatScore(best)
+                                + " (제출 " + leaderboardSubmitCount()
+                                + "회, 서버 리더보드 아님)";
+                host.showMockPanel("게임센터 리더보드", body,
                         this::fireGameInfoOverlayHidden);
                 respond(bridgeId, method, eventId, "null", false);
                 break;
+            }
             case "submitGameCenterLeaderBoardScore": {
+                // 3-30: 서버 기록 대신 기기 로컬 최고기록으로 저장한다.
+                // 파싱 불가 점수는 계약 상태코드 UNPARSABLE_SCORE.
                 try {
+                    String score = arg0 != null ? arg0.optString("score", "") : "";
                     JSONObject o = new JSONObject();
-                    o.put("statusCode", "SUCCESS");
+                    o.put("statusCode", submitLeaderboardScore(score));
                     respond(bridgeId, method, eventId, o.toString(), false);
                 } catch (Exception e) {
                     respondError(bridgeId, method, eventId, String.valueOf(e.getMessage()));
@@ -1039,9 +1168,11 @@ public class BridgeRouter {
                 break;
             }
             case "showFullScreenAd": {
+                // 계약 이벤트 순서: requested가 먼저다 (ShowFullScreenAdEvent 유니온).
                 // 결과 주입 (프로필 adShowOutcome):
                 // failed → failedToShow 이벤트 (가짜 광고를 띄우지 않는다),
                 // 1005 → code 1005 이벤트, 그 외(shown) → 기존 노출 흐름.
+                handler.post(() -> fireAdEvent(sub, "requested"));
                 if ("failed".equals(profile.adShowOutcome)) {
                     handler.post(() -> {
                         if (!subscriptions.containsKey(sub.id)) return;
@@ -1070,6 +1201,8 @@ public class BridgeRouter {
                 break;
             }
             case "showAppsInTossAdmob": {
+                // 계약 이벤트 순서: requested가 먼저다 (ShowAppsInTossAdmobEvent 유니온).
+                handler.post(() -> fireAdEvent(sub, "requested"));
                 if ("failed".equals(profile.adShowOutcome)) {
                     handler.post(() -> {
                         if (!subscriptions.containsKey(sub.id)) return;
@@ -1169,19 +1302,22 @@ public class BridgeRouter {
                 break;
             }
             case "contactsViral": {
-                handler.postDelayed(() -> {
-                    if (!subscriptions.containsKey(sub.id)) return;
-                    try {
-                        JSONObject data = new JSONObject();
-                        data.put("closeReason", "noReward");
-                        data.put("sentRewardsCount", 0);
-                        JSONObject payload = new JSONObject();
-                        payload.put("type", "close");
-                        payload.put("data", data);
-                        fireEvent(sub, payload);
-                    } catch (Exception ignored) {
+                // 3-19: 초대 발송 서버는 없다. 시스템 연락처 피커로 실선택을 받고
+                // closeReason으로 분기한다. 취소=clickBackButton, 선택=noReward
+                // (선택해도 보낸 보상은 0이라 sentRewardsCount는 정직하게 0).
+                // 선택한 연락처 정보는 읽지 않고 개수만 브릿지 로그에 남긴다.
+                final Subscription fSub = sub;
+                host.pickContacts(new ContactsPickCallback() {
+                    @Override public void onPicked(int count) {
+                        log.add("host", "contacts-viral", "picked=" + count);
+                        fireContactsViralClose(fSub, "noReward");
                     }
-                }, 500);
+
+                    @Override public void onCancelled() {
+                        log.add("host", "contacts-viral", "cancelled");
+                        fireContactsViralClose(fSub, "clickBackButton");
+                    }
+                });
                 break;
             }
             case "safeAreaInsetsChange": {
@@ -1218,6 +1354,23 @@ public class BridgeRouter {
                 log.add("host", "subscribe-accept-only", sub.method);
                 break;
         }
+    }
+
+    /** 3-19 contactsViral close 이벤트. 보낸 보상이 없으므로 sentRewardsCount=0. */
+    private void fireContactsViralClose(Subscription sub, String closeReason) {
+        handler.post(() -> {
+            if (!subscriptions.containsKey(sub.id)) return;
+            try {
+                JSONObject data = new JSONObject();
+                data.put("closeReason", closeReason);
+                data.put("sentRewardsCount", 0);
+                JSONObject payload = new JSONObject();
+                payload.put("type", "close");
+                payload.put("data", data);
+                fireEvent(sub, payload);
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     private void fireAdEvent(Subscription sub, String type) {
