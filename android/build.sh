@@ -27,7 +27,7 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
   -A assets \
   --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 12 --version-name 0.7.1
+  --version-code 13 --version-name 0.7.2
 
 find src "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 # 3-23 Play Core용 벤더 jar (android/libs/*.jar). 없으면 빈 클래스패스다.

@@ -117,6 +117,12 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private long consoleWorkspaceId;
     private JSONObject consoleCurrentApp;
     private LinearLayout tilesContainer;
+    private LinearLayout homeConsoleSection;
+    // 홈 등록 앱 목록 캐시. 홈에 들어올 때마다 콘솔을 때리지 않게 60초
+    // 안에는 캐시를 쓰고, 비동기 결과는 세대가 맞을 때만 반영한다.
+    private JSONArray homeConsoleWorkspaces;
+    private long homeConsoleFetchedAt;
+    private boolean homeConsoleFetching;
     private TextView connLine;
 
     private TextView detailTitle;
@@ -524,6 +530,14 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tcp.topMargin = dp(20);
         content.addView(tilesContainer, tcp);
+
+        homeConsoleSection = new LinearLayout(this);
+        homeConsoleSection.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hcp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hcp.topMargin = dp(24);
+        content.addView(homeConsoleSection, hcp);
+
         scroll.addView(content);
         homeScreen.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -741,6 +755,233 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             }
             tilesContainer.addView(row, rp);
         }
+        renderHomeConsoleSection();
+    }
+
+    // ------------------------------------------------- 홈 등록 앱 섹션
+    //
+    // 콘솔에 등록된 앱을 홈(메인)에 바로 띄우는 입구다. 앱을 누르면
+    // 버전 목록으로, "최신 테스트"를 누르면 최신 빌드를 쉘에서 바로
+    // 테스트한다. 단, 공식 콘솔 MCP 도구에는 번들 다운로드가 없어서
+    // (bundle_list·bundle_get_live_version은 메타데이터만) 쉘 실행은
+    // 이 기기에 이미 있는 번들만 가능하다. 없으면 그 사실을 안내하고
+    // 실토스용 테스트 푸시와 구분해 보여준다.
+
+    private void renderHomeConsoleSection() {
+        if (homeConsoleSection == null || consoleAuth == null) return;
+        homeConsoleSection.removeAllViews();
+        TextView label = new TextView(this);
+        label.setText("등록된 앱");
+        label.setTextSize(13);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTextColor(GRAY);
+        label.setPadding(dp(4), 0, dp(4), dp(6));
+        homeConsoleSection.addView(label);
+
+        if (!consoleAuth.isConnected()) {
+            LinearLayout card = homeConsoleCard();
+            homeConsoleRow(card, "콘솔 연결",
+                    "토스 계정 인가하면 등록된 앱이 여기 표시돼요",
+                    true, null, v -> startConsoleAuthFromUi());
+            return;
+        }
+        if (homeConsoleWorkspaces != null) {
+            showHomeConsoleApps(homeConsoleWorkspaces);
+        } else {
+            LinearLayout card = homeConsoleCard();
+            homeConsoleRow(card, "앱 목록을 불러오는 중…", null, true, null, null);
+        }
+        long now = System.currentTimeMillis();
+        if (homeConsoleFetching || now - homeConsoleFetchedAt < 60_000) return;
+        homeConsoleFetching = true;
+        new Thread(() -> {
+            try {
+                String text = consoleText(consoleAuth.callConsoleTool(
+                        "workspace_list", new JSONObject()));
+                JSONArray workspaces = new JSONArray(text);
+                runOnUiThread(() -> {
+                    homeConsoleFetching = false;
+                    homeConsoleWorkspaces = workspaces;
+                    homeConsoleFetchedAt = System.currentTimeMillis();
+                    if (screen == SCREEN_HOME) renderHomeConsoleSection();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    homeConsoleFetching = false;
+                    if (screen != SCREEN_HOME || homeConsoleWorkspaces != null) return;
+                    homeConsoleSection.removeAllViews();
+                    TextView l = new TextView(MainActivity.this);
+                    l.setText("등록된 앱");
+                    l.setTextSize(13);
+                    l.setTypeface(Typeface.DEFAULT_BOLD);
+                    l.setTextColor(GRAY);
+                    l.setPadding(dp(4), 0, dp(4), dp(6));
+                    homeConsoleSection.addView(l);
+                    LinearLayout card = homeConsoleCard();
+                    homeConsoleRow(card, "앱 목록을 불러오지 못했어요",
+                            String.valueOf(e.getMessage()), true, null, null);
+                });
+            }
+        }, "home-console-apps").start();
+    }
+
+    private LinearLayout homeConsoleCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bgd = new GradientDrawable();
+        bgd.setColor(Color.WHITE);
+        bgd.setCornerRadius(dp(20));
+        card.setBackground(bgd);
+        homeConsoleSection.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    /** 홈 등록 앱 행. 오른쪽 액션 버튼(최신 테스트)은 행 클릭과 분리한다. */
+    private void homeConsoleRow(LinearLayout card, String title, String sub,
+            boolean first, String actionLabel, View.OnClickListener onClick) {
+        homeConsoleRow(card, title, sub, first, actionLabel, onClick, null);
+    }
+
+    private void homeConsoleRow(LinearLayout card, String title, String sub,
+            boolean first, String actionLabel, View.OnClickListener onClick,
+            View.OnClickListener onAction) {
+        if (!first) card.addView(hairline(CARD_HAIR));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(12), dp(12), dp(12));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(16);
+        t.setTextColor(INK);
+        texts.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12);
+            s.setTextColor(GRAY);
+            s.setPadding(0, dp(2), 0, 0);
+            texts.addView(s);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (actionLabel != null && onAction != null) {
+            TextView action = textBtn(actionLabel, 13, BLUE, onAction);
+            action.setPadding(dp(10), dp(10), dp(8), dp(10));
+            row.addView(action);
+        }
+        if (onClick != null) {
+            row.setOnClickListener(onClick);
+            addPressDim(row, 0, false);
+        }
+        card.addView(row);
+    }
+
+    private void showHomeConsoleApps(JSONArray workspaces) {
+        LinearLayout card = homeConsoleCard();
+        int count = 0;
+        for (int i = 0; i < workspaces.length(); i++) {
+            JSONObject ws = workspaces.optJSONObject(i);
+            if (ws == null) continue;
+            final long wsId = ws.optLong("id", 0);
+            JSONArray apps = ws.optJSONArray("miniApps");
+            if (apps == null) continue;
+            for (int j = 0; j < apps.length(); j++) {
+                final JSONObject app = apps.optJSONObject(j);
+                if (app == null) continue;
+                String sub = app.optString("appName", "")
+                        + " · " + app.optString("status", "");
+                homeConsoleRow(card,
+                        app.optString("title", app.optString("appName", "")),
+                        sub, count == 0, "최신 테스트",
+                        v -> openConsoleBuilds(wsId, app),
+                        v -> latestTest(wsId, app));
+                count++;
+            }
+        }
+        if (count == 0) {
+            homeConsoleRow(card, "등록된 앱이 없어요", null, true, null, null);
+        }
+    }
+
+    /** 홈·앱 목록에서 버전 목록 화면으로 들어간다. */
+    private void openConsoleBuilds(long wsId, JSONObject app) {
+        consoleWorkspaceId = wsId;
+        showScreen(SCREEN_CONSOLE);
+        // showScreen이 앱 목록 렌더를 시작하지만, 뒤이은 빌드 렌더가
+        // 세대를 올려 그 비동기 결과를 무효화한다.
+        renderConsoleBuilds(app);
+    }
+
+    private void startConsoleAuthFromUi() {
+        new Thread(() -> {
+            try {
+                startConsoleAuthFlow();
+            } catch (Exception e) {
+                runOnUiThread(() -> toast(
+                        "인가를 시작하지 못했어요: " + e.getMessage()));
+            }
+        }, "console-auth").start();
+    }
+
+    /**
+     * 최신 빌드를 쉘에서 바로 테스트한다. bundle_list 첫 항목을 최신으로
+     * 본다 (정렬 순서는 라이브 인가 전이라 미검증). 번들이 기기에 없으면
+     * 콘솔 도구로 받을 수 없다는 사실을 안내한다.
+     */
+    private void latestTest(final long wsId, final JSONObject app) {
+        toast("최신 빌드를 확인하는 중…");
+        new Thread(() -> {
+            try {
+                JSONObject args = new JSONObject();
+                args.put("workspaceId", wsId);
+                args.put("miniAppId", app.optLong("miniAppId", 0));
+                args.put("page", 0);
+                String text = consoleText(consoleAuth.callConsoleTool(
+                        "bundle_list", args));
+                JSONArray contents = new JSONObject(text).optJSONArray("contents");
+                if (contents == null || contents.length() == 0) {
+                    runOnUiThread(() -> toast("빌드가 없어요"));
+                    return;
+                }
+                final JSONObject item = contents.optJSONObject(0);
+                java.util.Map<String, AppCatalog.LocalBundle> local =
+                        AppCatalog.localBundlesByDeployment(MainActivity.this);
+                final AppCatalog.LocalBundle lb =
+                        local.get(item.optString("deploymentId", ""));
+                runOnUiThread(() -> latestTestWith(wsId, app, item, lb));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast(
+                        "최신 빌드를 확인하지 못했어요: " + e.getMessage()));
+            }
+        }, "console-latest-test").start();
+    }
+
+    /** 최신(또는 고른) 빌드 테스트 실행. 로컬 번들이 있을 때만 쉘에서 돈다. */
+    private void latestTestWith(final long wsId, final JSONObject app,
+            final JSONObject item, final AppCatalog.LocalBundle lb) {
+        if (lb != null) {
+            runLocalBundleWithTests(lb);
+            return;
+        }
+        String msg = "최신 버전 " + item.optString("versionName", "")
+                + "의 번들이 이 기기에 없어요.\n\n"
+                + "공식 콘솔 도구에는 번들 다운로드가 없어서 쉘에서 바로 "
+                + "받을 수 없어요. 번들을 기기에 넣으면 여기서 바로 "
+                + "테스트할 수 있어요.\n\n"
+                + "테스트 푸시는 실토스 앱으로 보내는 링크예요. "
+                + "쉘 내 테스트와는 달라요.";
+        styledDialog("최신 버전 테스트", dialogMessage(msg),
+                new DialogBtn("버전 목록", BLUE, true,
+                        v -> openConsoleBuilds(wsId, app)),
+                new DialogBtn("테스트 푸시 (실토스)", GRAY, true, v -> {
+                    consoleWorkspaceId = wsId;
+                    testPush(app, item);
+                }),
+                new DialogBtn("닫기", BLUE, true, null));
     }
 
     private View buildTile(AppCatalog.Entry e) {
@@ -2341,6 +2582,19 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             final java.util.Map<String, AppCatalog.LocalBundle> local,
             String liveDep) {
         consoleList.removeAllViews();
+        if (!builds.isEmpty()) {
+            final JSONObject latest = builds.get(0);
+            final AppCatalog.LocalBundle latestLocal =
+                    local.get(latest.optString("deploymentId", ""));
+            LinearLayout latestCard = consoleCard();
+            consoleRow(latestCard, "최신 버전 테스트",
+                    latest.optString("versionName", "")
+                            + (latestLocal != null
+                                    ? " · 쉘에서 바로 테스트"
+                                    : " · 번들이 기기에 없어요"),
+                    true, BLUE, v -> latestTestWith(
+                            consoleWorkspaceId, app, latest, latestLocal));
+        }
         LinearLayout card = consoleCard();
         for (int i = 0; i < builds.size(); i++) {
             final JSONObject item = builds.get(i);
@@ -2385,16 +2639,18 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         String note = item.optString("releaseNote", "");
         if (!note.isEmpty()) b.append("\n릴리스 노트 · ").append(note);
         if (local == null) {
-            b.append("\n\n이 버전의 번들이 이 기기에 없어요.");
+            b.append("\n\n이 버전의 번들이 이 기기에 없어요. "
+                    + "공식 콘솔 도구에는 번들 다운로드가 없어서 쉘에서 "
+                    + "바로 받을 수 없어요.");
         }
         List<DialogBtn> btns = new ArrayList<>();
         if (local != null) {
-            btns.add(new DialogBtn("이 버전 실행", BLUE, true,
-                    v -> runLocalBundle(local)));
-            btns.add(new DialogBtn("테스트 실행", BLUE, true,
+            btns.add(new DialogBtn("쉘에서 테스트", BLUE, true,
                     v -> runLocalBundleWithTests(local)));
+            btns.add(new DialogBtn("쉘에서 실행", BLUE, true,
+                    v -> runLocalBundle(local)));
         }
-        btns.add(new DialogBtn("테스트 푸시", GRAY, true,
+        btns.add(new DialogBtn("테스트 푸시 (실토스)", GRAY, true,
                 v -> testPush(app, item)));
         btns.add(new DialogBtn("닫기", BLUE, true, null));
         styledDialog(item.optString("versionName", "빌드"),
@@ -2538,6 +2794,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             bridgeLog.add("host", "console-auth", "connected");
             runOnUiThread(() -> {
                 refreshConsoleLine();
+                homeConsoleFetchedAt = 0;
+                if (screen == SCREEN_HOME) renderHomeConsoleSection();
+                if (screen == SCREEN_CONSOLE && consoleTab == 0) renderConsoleApps();
                 toast("토스 콘솔에 연결됐어요");
             });
             return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
