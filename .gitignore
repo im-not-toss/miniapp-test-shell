@@ -5,13 +5,28 @@ android/keystore.jks
 node_modules/
 
 # Local run evidence, device captures and app bundles stay out of the repository.
+# tools/scrub-check.sh enforces the same classes at commit time, wherever the
+# files sit; this list only keeps them out of `git status`.
 verification/
+evidence/
+captures/
+screenshots/
 .artifacts/
 design-mockup/
 files/profile.json
 *.ait
+*.aab
 *.jks
 *.keystore
+*.p12
+*.pem
+*.key
+*.jsonl
+*.log
+*-state.json
+*progress*.json
+.env
+.env.*
 
 # Deployment-specific scrub patterns (see tools/scrub-check.sh).
 .scrub-extra.txt
