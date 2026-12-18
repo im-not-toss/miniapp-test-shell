@@ -69,6 +69,12 @@ public class Profile {
     // 익명 지표 전송 대상. 비어 있으면 Telemetry.DEFAULT_ENDPOINT를 쓴다.
     // 포크한 빌더가 자기 엔드포인트로 바꾸거나, 기본값까지 비우면 전송하지 않는다.
     public String telemetryEndpoint = "";
+    // 순위 조회 서버 주소. 기본값은 비어 있다 — 공개 빌드에 서버 주소를 박지
+    // 않고, 쓰는 쪽이 프로필로 주입한다. 비어 있으면 순위 탭은 미설정으로 뜬다.
+    public String rankingServerUrl = "";
+    // 순위 서버 토큰 발급용 앱 서명 지문 지정값. 비어 있으면 앱 자기 서명
+    // 지문을 런타임에 계산해 쓴다.
+    public String rankingAppSignature = "";
 
     private final File file;
 
@@ -158,6 +164,8 @@ public class Profile {
             viralCampaignJson = o.optString("viralCampaignJson", viralCampaignJson);
             consoleRedirectMode = o.optString("consoleRedirectMode", consoleRedirectMode);
             telemetryEndpoint = o.optString("telemetryEndpoint", telemetryEndpoint);
+            rankingServerUrl = o.optString("rankingServerUrl", rankingServerUrl);
+            rankingAppSignature = o.optString("rankingAppSignature", rankingAppSignature);
         } catch (Exception ignored) {
             // 깨진 프로필은 기본값으로 진행하고, 원본은 덮지 않는다.
         }
@@ -194,6 +202,8 @@ public class Profile {
             o.put("viralCampaignJson", viralCampaignJson);
             o.put("consoleRedirectMode", consoleRedirectMode);
             o.put("telemetryEndpoint", telemetryEndpoint);
+            o.put("rankingServerUrl", rankingServerUrl);
+            o.put("rankingAppSignature", rankingAppSignature);
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(o.toString(2).getBytes("UTF-8"));
             }

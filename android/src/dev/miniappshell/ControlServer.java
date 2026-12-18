@@ -78,6 +78,9 @@ public class ControlServer {
 
         /** 익명 지표 켜기/끄기. 끄면 로컬 큐를 비운다. */
         JSONObject telemetrySetEnabled(boolean enabled) throws Exception;
+
+        /** 현재 순위 조회 (surface 기본 top100). 오프라인이면 캐시에 stale 표시. */
+        JSONObject getRankings(String surface) throws Exception;
     }
 
     private final String token;
@@ -387,6 +390,15 @@ public class ControlServer {
                 new JSONObject().put("enabled", new JSONObject()
                         .put("type", "boolean").put("description", "true=켜기, false=끄기")),
                 new String[]{"enabled"}));
+        tools.put(tool("get_rankings",
+                "미니앱 현재 순위를 순위 서버에서 조회해 JSON으로 돌려준다. "
+                        + "surface 기본 top100 (category:<카테고리명>도 가능). 응답에 "
+                        + "captured_at·source(observed)·entries(순위·변동·카테고리)·"
+                        + "pinned(고정 앱, 순위권 밖 표기 포함)가 들어간다. 오프라인이면 "
+                        + "마지막 성공 데이터에 stale=true가 붙는다. 서버 주소는 프로필 "
+                        + "rankingServerUrl로 주입하며, 미설정이면 오류를 돌려준다.",
+                new JSONObject().put("surface", strProp("조회 표면 (선택, 기본 top100)")),
+                new String[]{}));
         return tools;
     }
 
@@ -482,6 +494,9 @@ public class ControlServer {
                 payload = handler.telemetrySetEnabled(args.optBoolean("enabled", true));
                 break;
             }
+            case "get_rankings":
+                payload = handler.getRankings(args.optString("surface", "top100"));
+                break;
             default:
                 throw new ToolException("unknown tool: " + name);
         }

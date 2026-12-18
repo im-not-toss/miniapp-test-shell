@@ -7,7 +7,8 @@
 // Tools: push_bundle, run_bundle, get_status, get_bridge_log, get_probe_dump,
 //        run_test_cases, get_event_log, clear_event_log, set_profile,
 //        console_auth_start, console_auth_status,
-//        console_auth_clear, console_call, telemetry_status, telemetry_set_enabled.
+//        console_auth_clear, console_call, telemetry_status, telemetry_set_enabled,
+//        get_rankings.
 // This CLI maps subcommands onto those tools 1:1 and prints the tool result
 // JSON on stdout; exit code 0 = success, 1 = failure (error JSON on stderr).
 
@@ -40,7 +41,11 @@ Commands:
                          Keys: adLoadOutcome=loaded|failed|1005,
                          adShowOutcome=shown|failed|1005,
                          adLoadSupported/adShowSupported=true|false,
-                         adLoadDelayMs/adShowDurationMs=<ms>, adReward=true|false
+                         adLoadDelayMs/adShowDurationMs=<ms>, adReward=true|false,
+                         rankingServerUrl=<url>, rankingAppSignature=<sha256>
+  rankings [--surface top100]
+                         Current mini-app rankings (MCP get_rankings): pinned apps
+                         plus the TOP list, with captured_at; stale=true when offline
   probe                  Probe dump: device, WebView, screen, safe-area insets (MCP get_probe_dump)
   cases [name ...]       Run built-in test cases on the shell (MCP run_test_cases)
   run [--path <path>]    Run a bundle already on the device (no --path re-runs the last bundle)
@@ -90,7 +95,7 @@ function printJson(value) {
 
 // ---------- argument parsing ----------
 
-const VALUE_OPTIONS = new Set(['device', 'host', 'token', 'port', 'tail', 'path', 'name']);
+const VALUE_OPTIONS = new Set(['device', 'host', 'token', 'port', 'tail', 'path', 'name', 'surface']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -312,6 +317,7 @@ const PROFILE_SET_KEYS = new Set([
   'adLoadOutcome', 'adShowOutcome',
   'adLoadSupported', 'adShowSupported', 'adReward',
   'adLoadDelayMs', 'adShowDurationMs',
+  'rankingServerUrl', 'rankingAppSignature',
 ]);
 const PROFILE_SET_BOOL = new Set(['adLoadSupported', 'adShowSupported', 'adReward']);
 const PROFILE_SET_INT = new Set(['adLoadDelayMs', 'adShowDurationMs']);
@@ -355,6 +361,12 @@ async function cmdProfileSet(opts, positional) {
     }
   }
   printJson(await withConn(opts, (conn) => callTool(conn, 'set_profile', { patch })));
+}
+
+async function cmdRankings(opts, positional) {
+  if (positional.length !== 0) fail('rankings takes no positional arguments');
+  printJson(await withConn(opts, (conn) => callTool(conn, 'get_rankings',
+    opts.surface ? { surface: opts.surface } : {})));
 }
 
 async function cmdCases(opts, positional) {
@@ -483,6 +495,7 @@ async function main() {
     case 'event-log': await cmdEventLog(opts, positional); break;
     case 'event-log-clear': await cmdEventLogClear(opts, positional); break;
     case 'profile-set': await cmdProfileSet(opts, positional); break;
+    case 'rankings': await cmdRankings(opts, positional); break;
     case 'probe': await cmdProbe(opts, positional); break;
     case 'cases': await cmdCases(opts, positional); break;
     case 'run': await cmdRun(opts, positional); break;

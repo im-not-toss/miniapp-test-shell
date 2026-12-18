@@ -105,6 +105,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private LinearLayout consoleList;
     private TextView consoleStatus;
     private TextView consoleBack;
+    private TextView consoleTabApps;
+    private TextView consoleTabRankings;
+    private int consoleTab = 0; // 0=앱, 1=순위
     private long consoleWorkspaceId;
     private JSONObject consoleCurrentApp;
     private LinearLayout tilesContainer;
@@ -175,6 +178,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private Telemetry telemetry;
     private volatile String cachedUserAgent = "";
     private ConsoleAuth consoleAuth;
+    private RankingClient rankingClient;
     private TextView consoleLine;
     private BridgeRouter.AlbumPickCallback albumPickCallback;
     private BridgeRouter.CameraCallback cameraCallback;
@@ -231,6 +235,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         profile = new Profile(this);
         telemetry = new Telemetry(this, profile);
         consoleAuth = new ConsoleAuth(this);
+        rankingClient = new RankingClient(this, profile);
         bridgeLog = new BridgeLog(this);
         router = new BridgeRouter(this, bridgeLog, profile, this, telemetry);
         bundleLoader = new BundleLoader(this);
@@ -335,6 +340,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             }
             @Override public JSONObject setProfilePatch(JSONObject patch) throws Exception {
                 return applyProfilePatch(patch);
+            }
+            @Override public JSONObject getRankings(String surface) throws Exception {
+                // 순위 조회는 텔레메트리에 포함하지 않는다.
+                return rankingClient.fetchOrCache(surface);
             }
         });
         try {
@@ -682,7 +691,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         if (target != SCREEN_RUN) bridgeLog.setCurrentApp("");
         if (target == SCREEN_HOME) refreshHome();
         if (target == SCREEN_RUN) renderRunTimeline();
-        if (target == SCREEN_CONSOLE) renderConsoleApps();
+        if (target == SCREEN_CONSOLE) {
+            if (consoleTab == 1) renderRankings();
+            else renderConsoleApps();
+        }
     }
 
     private void refreshHome() {
@@ -1670,6 +1682,18 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         title.setPadding(dp(16), dp(2), dp(16), dp(4));
         consoleScreen.addView(title);
 
+        // 콘솔 화면 안 탭: 앱(콘솔 MCP) | 순위(순위 서버 조회).
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setPadding(dp(16), 0, dp(16), dp(4));
+        consoleTabApps = textBtn("앱", 15, BLUE, v -> renderConsoleApps());
+        consoleTabApps.setPadding(0, dp(6), dp(24), dp(6));
+        tabRow.addView(consoleTabApps);
+        consoleTabRankings = textBtn("순위", 15, GRAY, v -> renderRankings());
+        consoleTabRankings.setPadding(0, dp(6), dp(24), dp(6));
+        tabRow.addView(consoleTabRankings);
+        consoleScreen.addView(tabRow);
+
         consoleStatus = new TextView(this);
         consoleStatus.setTextSize(13);
         consoleStatus.setTextColor(GRAY);
@@ -1742,7 +1766,19 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         card.addView(row);
     }
 
+    private void refreshConsoleTabs() {
+        if (consoleTabApps == null || consoleTabRankings == null) return;
+        consoleTabApps.setTextColor(consoleTab == 0 ? BLUE : GRAY);
+        consoleTabApps.setTypeface(consoleTab == 0
+                ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        consoleTabRankings.setTextColor(consoleTab == 1 ? BLUE : GRAY);
+        consoleTabRankings.setTypeface(consoleTab == 1
+                ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+    }
+
     private void renderConsoleApps() {
+        consoleTab = 0;
+        refreshConsoleTabs();
         consoleCurrentApp = null;
         consoleBack.setText("‹ 홈");
         consoleList.removeAllViews();
@@ -1775,6 +1811,123 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 });
             }
         }, "console-apps").start();
+    }
+
+    // ------------------------------------------------- 콘솔 화면 순위 탭
+    //
+    // 순위 서버 조회 표면. 고정 앱 상단 + TOP 100 목록, 기준 시각 표기.
+    // 오프라인이면 마지막 성공 데이터 + 기준 시각을 보여준다 (빈 화면 없음).
+    // 서버 주소는 프로필 rankingServerUrl로 주입한다. 순위 조회는
+    // 텔레메트리에 포함하지 않는다.
+
+    private void renderRankings() {
+        consoleTab = 1;
+        refreshConsoleTabs();
+        consoleCurrentApp = null;
+        consoleBack.setText("‹ 홈");
+        consoleList.removeAllViews();
+        consoleStatus.setText("순위를 불러오는 중…");
+        new Thread(() -> {
+            try {
+                JSONObject data = rankingClient.fetchOrCache("top100");
+                runOnUiThread(() -> showRankings(data));
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    consoleList.removeAllViews();
+                    consoleStatus.setText("순위를 불러오지 못했어요");
+                    LinearLayout card = consoleCard();
+                    consoleRow(card, "조회 실패",
+                            String.valueOf(e.getMessage())
+                                    + "\n서버 주소는 프로필 rankingServerUrl로 설정해요",
+                            true, null);
+                });
+            }
+        }, "console-rankings").start();
+    }
+
+    private void rankingSectionLabel(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextSize(13);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTextColor(GRAY);
+        label.setPadding(dp(4), dp(12), dp(4), dp(6));
+        consoleList.addView(label);
+    }
+
+    private String deltaText(JSONObject e) {
+        if (e.isNull("prev_rank")) return "신규";
+        int delta = e.optInt("delta", 0);
+        if (delta > 0) return "▲" + delta;
+        if (delta < 0) return "▼" + (-delta);
+        return "—";
+    }
+
+    /** ISO 시각을 "yyyy-MM-dd HH:mm"으로 줄인다. 형식이 다르면 원본 그대로. */
+    private String fmtCapturedAt(String iso) {
+        if (iso == null || iso.isEmpty()) return "";
+        String s = iso.replace('T', ' ');
+        int cut = s.indexOf('+');
+        if (cut > 0) s = s.substring(0, cut);
+        if (s.length() > 16) s = s.substring(0, 16);
+        return s;
+    }
+
+    private void showRankings(JSONObject data) {
+        consoleList.removeAllViews();
+        boolean stale = data.optBoolean("stale", false);
+        consoleStatus.setText("기준 시각 " + fmtCapturedAt(data.optString("captured_at", ""))
+                + " · 관찰 기반" + (stale ? " · 오프라인 캐시" : ""));
+
+        JSONArray pinned = data.optJSONArray("pinned");
+        if (pinned != null && pinned.length() > 0) {
+            rankingSectionLabel("우리 앱");
+            LinearLayout card = consoleCard();
+            for (int i = 0; i < pinned.length(); i++) {
+                JSONObject p = pinned.optJSONObject(i);
+                if (p == null) continue;
+                String name = p.optString("name", "");
+                if (name.isEmpty()) name = p.optString("slug", "");
+                StringBuilder sub = new StringBuilder();
+                if (p.optBoolean("in_rank", false)) {
+                    sub.append(p.optInt("rank", 0)).append("위");
+                    String cat = p.optString("category", "");
+                    if (!cat.isEmpty()) sub.append(" · ").append(cat);
+                    sub.append(" · 변동 ").append(deltaText(p));
+                } else {
+                    sub.append("순위권 밖");
+                    if (!p.isNull("category_rank")) {
+                        String cat = p.optString("category", "");
+                        sub.append(" · ");
+                        if (!cat.isEmpty()) sub.append(cat).append(' ');
+                        sub.append(p.optInt("category_rank", 0)).append("위");
+                        String asOf = fmtCapturedAt(
+                                p.optString("category_rank_as_of", ""));
+                        if (!asOf.isEmpty()) {
+                            sub.append(" (").append(asOf.substring(0, Math.min(10, asOf.length())))
+                                    .append(" 기준)");
+                        }
+                    }
+                }
+                consoleRow(card, name, sub.toString(), i == 0, null);
+            }
+        }
+
+        JSONArray entries = data.optJSONArray("entries");
+        rankingSectionLabel("TOP " + (entries != null ? entries.length() : 0));
+        LinearLayout card = consoleCard();
+        if (entries != null) {
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject e = entries.optJSONObject(i);
+                if (e == null) continue;
+                String cat = e.optString("category", "");
+                String sub = (cat.isEmpty() ? "" : cat + " · ")
+                        + "변동 " + deltaText(e);
+                consoleRow(card,
+                        e.optInt("rank", 0) + ". " + e.optString("name", ""),
+                        sub, i == 0, null);
+            }
+        }
     }
 
     private void showConsoleApps(JSONArray workspaces) {
@@ -2764,6 +2917,12 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             profile.adShowDurationMs = Math.max(0, patch.optLong("adShowDurationMs", 1500));
         }
         if (patch.has("adReward")) profile.adReward = patch.optBoolean("adReward", true);
+        if (patch.has("rankingServerUrl")) {
+            profile.rankingServerUrl = patch.optString("rankingServerUrl", "");
+        }
+        if (patch.has("rankingAppSignature")) {
+            profile.rankingAppSignature = patch.optString("rankingAppSignature", "");
+        }
         profile.save();
         JSONObject o = new JSONObject();
         o.put("adLoadOutcome", profile.adLoadOutcome);
@@ -2773,6 +2932,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         o.put("adLoadDelayMs", profile.adLoadDelayMs);
         o.put("adShowDurationMs", profile.adShowDurationMs);
         o.put("adReward", profile.adReward);
+        o.put("rankingServerUrl", profile.rankingServerUrl);
+        o.put("rankingAppSignatureSet", !profile.rankingAppSignature.isEmpty());
         return o;
     }
 

@@ -112,13 +112,14 @@ bundled CLI) drives the phone directly — no middleware, no screen scraping.
   | `get_bridge_log` | Bridge call log tail (JSON lines) |
   | `get_event_log` | In-memory `eventLog` records (tail, optional `log_name` filter) — the mock tossBridge record, not the real host log |
   | `clear_event_log` | Clear the in-memory `eventLog` records |
-  | `set_profile` | Patch the mock profile (`adLoadOutcome`, `adShowOutcome`, `adLoadSupported`, `adShowSupported`, `adLoadDelayMs`, `adShowDurationMs`, `adReward`); applies to the next ad subscription, constants to the next page load |
+  | `set_profile` | Patch the mock profile (`adLoadOutcome`, `adShowOutcome`, `adLoadSupported`, `adShowSupported`, `adLoadDelayMs`, `adShowDurationMs`, `adReward`, `rankingServerUrl`, `rankingAppSignature`); applies to the next ad subscription, constants to the next page load |
   | `get_probe_dump` | Device/WebView/screen/safe-area probe dump |
   | `run_test_cases` | Run built-in cases (probe, storage/clipboard round-trips, network status) and return pass/fail per case |
   | `console_auth_start` | Start the console OAuth flow in the app (Custom Tab) |
   | `console_auth_status` | Console connection state (never returns token values) |
   | `console_auth_clear` | Disconnect: deletes the stored console tokens |
   | `console_call` | Call an `ait-console` tool through the stored authorization |
+  | `get_rankings` | Current mini-app rankings from the configured ranking server (pinned apps + TOP list, `captured_at`, `stale` flag when offline) |
 
 - CLI: `tools/shellctl.mjs` is a thin wrapper over this MCP server
   (zero dependencies, Node.js):
@@ -149,6 +150,39 @@ are kept only in app-private storage (`files/console-auth.json`). The app UI
 shows the connection state and token expiry. Scope of this connection: the
 official console MCP tools — bundle upload, test push, review request,
 metrics. Final release and other web-only actions are out of scope.
+
+## 순위 표면 (rankings surface)
+
+The console screen has two tabs: 앱 (console MCP, above) and 순위
+(rankings). The rankings tab is a native shell surface, not a bridge
+method, so it is not part of the bridge catalog
+([docs/CATALOG.md](docs/CATALOG.md) covers the wire protocol only).
+
+- It queries a ranking server over HTTPS: `POST /v1/auth/token` with the
+  app's own signing-certificate SHA-256 fingerprint (public information,
+  used for abuse prevention and rate-limit identification, not access
+  control) returns a short-lived token; `GET /v1/rankings/current`
+  carries that token plus a per-request HMAC signature, timestamp, and
+  nonce.
+- The response is an observed ranking snapshot: `captured_at`, a fixed
+  `source: "observed"` marker, the TOP list (rank, movement delta,
+  category), and a pinned set of apps that is always present — with an
+  explicit out-of-rank marker and category rank when a pinned app is
+  outside the list. The tab shows the pinned apps first, then the TOP
+  list, with the capture time on screen. Rankings are observations of
+  displayed order, not an official chart.
+- No ranking data, server address, or secret ships in this repository or
+  the APK. The server URL is injected through the shell profile
+  (`rankingServerUrl`, empty by default; `rankingAppSignature` can pin a
+  fingerprint, otherwise the app computes its own). With no server
+  configured the tab says so instead of showing an empty screen.
+- Offline fallback: the last successful response is cached in
+  app-private storage; when a refresh fails, the tab (and the
+  `get_rankings` MCP tool, also `shellctl rankings`) returns that data
+  with its capture time and a `stale` marker — never a blank screen.
+- Ranking lookups are never included in the anonymous usage metrics:
+  which apps were looked up and their ranks are treated like typed
+  input (see "Never collected" below).
 
 ## Build
 
