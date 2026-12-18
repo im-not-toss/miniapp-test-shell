@@ -39,10 +39,12 @@ import javax.crypto.spec.SecretKeySpec;
  * 접속 설정은 프로필이 정본이다. rankingServerUrl 기본값은 비어 있고
  * (공개 빌드에는 서버 주소·비밀이 들어가지 않는다), rankingAppSignature가
  * 비어 있으면 앱 자기 서명 지문을 런타임에 계산해 보낸다. 지문은 공개
- * 정보이며 접근 통제가 아니라 남용 방지·레이트리밋 식별용이다.
+ * 정보이며 접근 통제가 아니라 남용 방지·레이트리밋 식별용이다. 서버 주소는
+ * https를 강제한다 (http는 루프백 로컬 개발만 예외 — 토큰 평문 전송 방지).
  *
  * 오프라인 폴백: 마지막 성공 응답을 files/rankings-cache-<surface>.json에
- * 남기고, 조회 실패 시 그 데이터 + 기준 시각을 stale 표시와 함께 돌려준다.
+ * tmp+rename 원자 교체로 남기고, 조회 실패 시 그 데이터 + 기준 시각을
+ * stale 표시와 함께 돌려준다.
  * 순위 조회는 텔레메트리에 포함하지 않는다.
  */
 public class RankingClient {
@@ -96,6 +98,7 @@ public class RankingClient {
         if (base.isEmpty()) {
             throw new Exception("순위 서버가 설정되지 않았어요 (프로필 rankingServerUrl)");
         }
+        requireSecureBase(base);
         String path = "/v1/rankings/current?surface=" + URLEncoder.encode(surface, "UTF-8");
         try {
             return signedGet(base, path);
@@ -106,6 +109,28 @@ public class RankingClient {
             tokenExpiresAtSec = 0;
             return signedGet(base, path);
         }
+    }
+
+    /**
+     * 토큰이 평문으로 나가지 않게 스킴을 강제한다. https만 허용하고,
+     * http는 로컬 개발용 루프백(127.0.0.1·localhost·::1)만 예외다.
+     */
+    private static void requireSecureBase(String base) throws Exception {
+        URL url;
+        try {
+            url = new URL(base);
+        } catch (Exception e) {
+            throw new Exception("순위 서버 주소 형식이 잘못됐어요: " + base);
+        }
+        String scheme = url.getProtocol();
+        if ("https".equalsIgnoreCase(scheme)) return;
+        String host = url.getHost() == null ? "" : url.getHost();
+        boolean loopback = "127.0.0.1".equals(host)
+                || "localhost".equalsIgnoreCase(host)
+                || "::1".equals(host);
+        if ("http".equalsIgnoreCase(scheme) && loopback) return;
+        throw new Exception("순위 서버 주소는 https여야 해요"
+                + " (http는 루프백만 허용): " + base);
     }
 
     private JSONObject signedGet(String base, String path) throws Exception {
@@ -175,14 +200,24 @@ public class RankingClient {
     }
 
     private void saveCache(String surface, JSONObject data, long fetchedAt) {
+        File tmp = null;
         try {
             JSONObject o = new JSONObject();
             o.put("fetchedAt", fetchedAt);
             o.put("data", data);
-            try (FileOutputStream fos = new FileOutputStream(cacheFile(surface))) {
+            File target = cacheFile(surface);
+            // tmp에 다 쓰고 rename으로 교체한다. 쓰기 중 프로세스가 죽어도
+            // 기존 캐시가 반쯤 덮인 파일로 깨지지 않는다.
+            tmp = new File(target.getParentFile(), target.getName() + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(o.toString().getBytes(StandardCharsets.UTF_8));
+                fos.getFD().sync();
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.delete();
             }
         } catch (Exception ignored) {
+            if (tmp != null) tmp.delete();
             // 캐시 저장 실패는 조회 결과를 막지 않는다.
         }
     }

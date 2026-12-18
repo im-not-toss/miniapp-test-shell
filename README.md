@@ -158,7 +158,9 @@ The console screen has two tabs: 앱 (console MCP, above) and 순위
 method, so it is not part of the bridge catalog
 ([docs/CATALOG.md](docs/CATALOG.md) covers the wire protocol only).
 
-- It queries a ranking server over HTTPS: `POST /v1/auth/token` with the
+- It queries a ranking server over HTTPS (the client enforces this: plain
+  HTTP is accepted only for a loopback address, for local development, so
+  the token never travels in the clear): `POST /v1/auth/token` with the
   app's own signing-certificate SHA-256 fingerprint (public information,
   used for abuse prevention and rate-limit identification, not access
   control) returns a short-lived token; `GET /v1/rankings/current`

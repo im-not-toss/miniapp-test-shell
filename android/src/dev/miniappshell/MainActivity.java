@@ -108,6 +108,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private TextView consoleTabApps;
     private TextView consoleTabRankings;
     private int consoleTab = 0; // 0=앱, 1=순위
+    // 콘솔 목록 렌더 세대. 탭·화면 전환마다 올리고, 비동기 콜백은 자기
+    // 세대가 아직 현재일 때만 목록을 쓴다 (늦게 도착한 결과가 현재 탭을
+    // 덮는 경합 방지).
+    private int consoleRenderGen = 0;
     private long consoleWorkspaceId;
     private JSONObject consoleCurrentApp;
     private LinearLayout tilesContainer;
@@ -1777,6 +1781,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     }
 
     private void renderConsoleApps() {
+        final int gen = ++consoleRenderGen;
         consoleTab = 0;
         refreshConsoleTabs();
         consoleCurrentApp = null;
@@ -1803,9 +1808,12 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 String text = consoleText(consoleAuth.callConsoleTool(
                         "workspace_list", new JSONObject()));
                 JSONArray workspaces = new JSONArray(text);
-                runOnUiThread(() -> showConsoleApps(workspaces));
+                runOnUiThread(() -> {
+                    if (gen == consoleRenderGen) showConsoleApps(workspaces);
+                });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (gen != consoleRenderGen) return;
                     consoleStatus.setText("불러오지 못했어요");
                     toast(String.valueOf(e.getMessage()));
                 });
@@ -1821,6 +1829,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     // 텔레메트리에 포함하지 않는다.
 
     private void renderRankings() {
+        final int gen = ++consoleRenderGen;
         consoleTab = 1;
         refreshConsoleTabs();
         consoleCurrentApp = null;
@@ -1830,9 +1839,12 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         new Thread(() -> {
             try {
                 JSONObject data = rankingClient.fetchOrCache("top100");
-                runOnUiThread(() -> showRankings(data));
+                runOnUiThread(() -> {
+                    if (gen == consoleRenderGen) showRankings(data);
+                });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (gen != consoleRenderGen) return;
                     consoleList.removeAllViews();
                     consoleStatus.setText("순위를 불러오지 못했어요");
                     LinearLayout card = consoleCard();
@@ -1964,6 +1976,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     }
 
     private void renderConsoleBuilds(final JSONObject app) {
+        final int gen = ++consoleRenderGen;
         consoleCurrentApp = app;
         consoleBack.setText("‹ 앱 목록");
         consoleList.removeAllViews();
@@ -2006,9 +2019,14 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                     page++;
                 }
                 final String live = liveDep;
-                runOnUiThread(() -> showConsoleBuilds(app, builds, local, live));
+                runOnUiThread(() -> {
+                    if (gen == consoleRenderGen) {
+                        showConsoleBuilds(app, builds, local, live);
+                    }
+                });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (gen != consoleRenderGen) return;
                     consoleStatus.setText("빌드를 불러오지 못했어요");
                     toast(String.valueOf(e.getMessage()));
                 });
