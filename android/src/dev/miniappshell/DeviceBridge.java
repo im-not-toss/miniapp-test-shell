@@ -13,7 +13,8 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -88,22 +89,61 @@ public class DeviceBridge {
 
     // ------------------------------------------------------------- 네트워크
 
+    /**
+     * 2-13 getNetworkStatus. NetworkCapabilities 기반으로 판정한다
+     * (deprecated getActiveNetworkInfo 폐기). 반환값은 SDK NetworkStatus
+     * 유니온(OFFLINE|WIFI|2G|3G|4G|5G|WWAN|UNKNOWN) 안으로만 낸다.
+     * 셀룰러 세대 판정은 TelephonyManager 데이터 네트워크 타입을 쓰되,
+     * 권한이 없어 읽을 수 없으면 WWAN으로 돌려준다.
+     */
     public String networkStatus() {
         ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null) return "UNKNOWN";
-        NetworkInfo ni = cm.getActiveNetworkInfo();
-        if (ni == null || !ni.isConnected()) return "OFFLINE";
-        if (ni.getType() == ConnectivityManager.TYPE_WIFI) return "WIFI";
-        if (ni.getType() == ConnectivityManager.TYPE_MOBILE) {
-            switch (ni.getSubtype()) {
-                case 13: return "4G";
-                case 20: return "5G";
-                case 8: case 9: case 10: case 15: return "3G";
-                case 1: case 2: case 4: case 7: case 11: return "2G";
-                default: return "UNKNOWN";
-            }
+        Network network = cm.getActiveNetwork();
+        if (network == null) return "OFFLINE";
+        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return "OFFLINE";
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "WIFI";
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+            return cellularGeneration();
         }
         return "UNKNOWN";
+    }
+
+    private String cellularGeneration() {
+        try {
+            android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager)
+                    ctx.getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return "WWAN";
+            switch (tm.getDataNetworkType()) {
+                case android.telephony.TelephonyManager.NETWORK_TYPE_NR:
+                    return "5G";
+                case android.telephony.TelephonyManager.NETWORK_TYPE_LTE:
+                    return "4G";
+                case android.telephony.TelephonyManager.NETWORK_TYPE_HSPA:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_HSDPA:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_HSUPA:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_HSPAP:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_UMTS:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_0:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_A:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_B:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_EHRPD:
+                    return "3G";
+                case android.telephony.TelephonyManager.NETWORK_TYPE_GPRS:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_EDGE:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_CDMA:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_1xRTT:
+                case android.telephony.TelephonyManager.NETWORK_TYPE_IDEN:
+                    return "2G";
+                default:
+                    return "WWAN";
+            }
+        } catch (SecurityException e) {
+            return "WWAN";
+        }
     }
 
     // ------------------------------------------------------------- 햅틱

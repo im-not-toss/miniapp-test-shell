@@ -7,50 +7,68 @@
 번들 코드(`dist/index.js`), 공개 문서, 공개 하네스, 그리고 자체 기기 실측.
 특정 앱의 내부 구현을 복제하지 않으며, 카탈로그에 등재되지 않은 거동을 임의로 추가하지 않는다.
 
-## 구현 상태 갱신 (2026-12-07 감사 재판정 — 이 절이 정본이다)
+## 구현 상태 갱신 (2026-12-18 재감사·closest-real — 이 절이 정본이다)
 
-2026-12-07 전수 감사에서 코드로 재판정했다. 이전 갱신 절의
-"97 전부 구현·async 73 케이스"는 실측과 어긋나 폐기한다. 재판정 총계:
+2026-12-16 전수 재감사(HEAD 코드 실측)와 2026-12-18 closest-real 구현으로
+재판정한 총계다. 이전 절의 "실동작 55 · 목업 39 · 로그만 3"은 행별 표가
+낡아 생긴 오차(1-21 initialURL, 2-09 safeAreaInsets, 3-07 getDeclaredAgeRange
+계열이 실동작인데 목업·미구현으로 적혀 있었다)를 바로잡은 값으로 대체한다.
 
 | 구분 | 건수 | 비고 |
 |---|---|---|
-| 전체 (명세 인벤토리) | 97 | 변함없음 |
-| 실동작 | 55 | 1-21·2-10 포함 (0.4.1 수리 후) + 실동작화 8건 (2026-12-09) |
-| 목업 응답 | 39 | 계약 형태 응답·콜백만 재현 |
-| 로그만 | 3 |  |
+| 전체 (명세 인벤토리) | 97 | 변함없음. H6 intoss:// 이동과 H7 모의 tossBridge는 97 밖 별도 표면 |
+| 실동작 | 58 | 기기에서 실제 효과 |
+| 목업 응답 | 37 | 계약 형태 응답·콜백 재현. 가능한 항목은 closest-real(아래) |
+| 로그만 | 2 | 2-19 setIosSwipeGestureEnabled(iOS 전용, no-op이 정답), 3-03 appsInTossSignTossCert(SDK가 await만 함) |
 | 부분 | 0 |  |
-| 미구현 | 0 |  |
+| 미구현 | 0 | 카탈로그 밖 메서드는 UNIMPLEMENTED 로그 + Error 응답 |
 
 실측 와이어: dispatch 라벨 62 (async 60 + 구독 관리 2), 구독 라벨 14,
 고유 와이어 74. 부록 A async 60개와 dispatch는 양방향 완전 일치한다.
+지원 상수 is*Supported 13개 전부에 대응 핸들러가 있고, 거짓 true 상수는 0건이다.
 
-0.4.1 수리 (2026-12-07, 공식 SDK 타입 정의·번들 코드로 대조):
-- 1-21 initialURL 상수 주입 (세션 진입 URL).
-- 3-09 authorizeSubscription은 별도 와이어가 없다. SDK 내부에서
-  requestTossPayPaysBilling 와이어로 호출되므로 그 핸들러가 커버한다.
-- 지원 상수 2건 (isRequestOneTimePurchaseSupported,
-  isRequestTossPayPaysBillingSupported)을 핸들러 실재에 맞춰 true로 정정.
-- 구독 발화 연결: gameInfoOverlayHidden은 게임 오버레이 목업이 닫힐 때,
-  onVisibilityChangedByTransparentServiceWeb는 실행 화면 진입·이탈 때
-  (페이로드 boolean), safeAreaInsetsChange는 인셋 실변경 때 재발화.
-- navigationAccessoryEvent는 공식 TdsEvent 계약으로 확인해 3-37에 등재.
+2026-12-18 closest-real 구현 (기기 로컬에서 할 수 있는 가장 가까운 실동작까지):
+- 3-07 getDeclaredAgeRange — iOS 전용 API라 isGetDeclaredAgeRangeSupported를
+  false로 정정했다. 직접 호출 시 핸들러는 UNSUPPORTED_OS(계약 status 유니온)를
+  돌려준다.
+- 1-13 showFullScreenAd·3-27 showAppsInTossAdmob — 계약 이벤트 순서대로
+  requested를 첫 이벤트로 발화한다. clicked는 실광고가 없어 발화하지 않는다.
+- 3-22 trackViral — eventLog와 같은 인메모리 스토어에 log_name="trackViral"로
+  기록해 get_event_log로 대조할 수 있다 (로그만에서 목업으로 재판정).
+- 2-09 safeAreaInsets — API 30+에서 WindowInsets(systemBars+displayCutout)
+  실측값(dp)을 쓴다. API 26-29와 인셋 미수신 시에는 리소스 디멘션 근사로 폴백.
+- 2-13 getNetworkStatus — deprecated getActiveNetworkInfo를 버리고
+  NetworkCapabilities로 판정한다. 셀룰러 세대는 TelephonyManager로 읽되
+  권한이 없으면 계약값 WWAN을 돌려준다.
+- 3-30 submitGameCenterLeaderBoardScore — 점수를 기기 로컬 최고기록으로
+  저장하고, 파싱 불가 점수는 계약 상태코드 UNPARSABLE_SCORE를 돌려준다.
+  3-29 리더보드 패널은 로컬 최고기록을 서버 기록이 아님을 밝혀 표시한다.
+- 3-19 contactsViral — 시스템 연락처 피커로 실선택을 받는다. 취소하면
+  closeReason=clickBackButton, 선택하면 noReward로 분기한다. 초대 발송
+  서버가 없어 보낸 보상은 항상 0(sentRewardsCount=0)이고, 선택한 연락처
+  정보는 읽지 않는다 (개수만 브릿지 로그).
+- 검증 하네스 — 내장 케이스를 8건으로 늘렸다(probe, storage-roundtrip,
+  clipboard-roundtrip, network-status, constants-declared-age,
+  safe-area-insets, leaderboard-local, track-viral-record).
+  tools/verify-device.mjs가 페이지 쪽에서 상수·인셋·광고 이벤트 순서·
+  trackViral 왕복을 확인한다. 공유 시트·카메라·피커·권한 다이얼로그처럼
+  사람 조작이 필요한 항목은 자동 케이스가 아니라 수동 확인 범위다.
 
-실동작화 (2026-12-09, 로컬 실기기 검증 기록 기준):
-- 1-07 share·3-21 shareViralCampaign — 시스템 공유 시트(ACTION_SEND)로 교체,
-  양 기기에서 실제 대상 전송 확인.
-- 3-05 getAnonymousKey·3-32 getUserKeyForGame — 로컬 난수 해시 생성·
-  SharedPreferences 저장, 재호출·재실행 동일 값 확인.
-- 2-14 getServerTime — HTTP Date 실측으로 교체 (프로필 오프셋 폐기),
-  오프라인 시 기기 시계 폴백. 2-15 openPDFViewer — PdfRenderer 실렌더링
-  뷰어, 닫히면 'CLOSE' 반환.
-- 3-23 requestMiniAppReview — Play Core ReviewManager 실 호출로 교체.
-  단 사이드로드 설치 앱에는 Play가 다이얼로그를 띄우지 않고 조용히 완료로
-  끝낸다 (구조적 한계, 실동작으로 세되 한계와 함께 기록).
-  3-24 requestNotificationAgreement — 실 런타임 알림 권한 요청 결과로
-  newAgreement/alreadyAgreed/agreementRejected 매핑.
-- 재판정 총계 갱신: 실동작 55 · 목업 39 · 로그만 3 · 부분 0 · 미구현 0.
-  목업 유지 31건(광고·로그 계약·서버/계정/결제)과 경계 8건은 아래 본문의
-  행별 셸 구현 상태와 경계 주석을 참조.
+한계 — 실계정·호스트 백엔드 없이는 불가한 항목 (목업 표기 유지):
+실광고 송출(1-08~1-13, 3-25~3-27), 실 eventLog 적재(1-01~1-04, 3-22),
+실 공유 링크 발급(1-06), 실 로그인·인증 코드(3-01, 3-02, 3-04),
+실 동의 데이터(3-06), 실 결제·구독(3-08~3-10), 실 인앱 구매(3-11~3-17,
+셸은 사이드로드 앱이라 Play Billing 실구매 불가), 실 리워드 지급(3-18, 3-33),
+초대 발송(3-19), 서버 캠페인·게임센터 데이터(3-20, 3-28, 3-29, 3-30 서버 기록),
+게임 오버레이 트리거(3-31). 이 항목들은 프로필 주입·계약 순서 콜백·로컬
+상태머신으로 앱 분기 로직만 검증할 수 있고, 서버 효과가 일어났다고 주장하지 않는다.
+
+이전 실동작화 기록 (요약): 0.4.1 수리(2026-12-07) initialURL 주입,
+authorizeSubscription 공유 와이어 확인, 지원 상수 정정, 구독 발화 연결.
+2026-12-09 실동작화: 1-07·3-21 시스템 공유 시트, 3-05·3-32 로컬 익명 키,
+2-14 HTTP Date 서버 시각, 2-15 PdfRenderer 뷰어, 3-23 Play Core 리뷰
+(사이드로드에서는 다이얼로그 없이 조용히 완료되는 구조적 한계),
+3-24 실 알림 권한 플로우.
 
 아래 본문의 행별 "셸 구현 상태" 열은 2단계 시점 기록이라 현행과
 어긋나는 행이 많다. 현행 상태는 BridgeRouter.java의 dispatch가 정본이다.
@@ -69,10 +87,10 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 전송 계층만 있고 해당 기능의 발화·응답이 없으면 "부분".
 그 외 (BridgeRouter default 분기의 UNIMPLEMENTED 로그 + Error 응답)는 "미구현".
 
-주의 — 상수와 실제 거동의 불일치: bootstrapJs는 `isGetServerTimeSupported`,
-`isOpenPDFViewerSupported`, `isRequestReviewSupported`, `isGetConsentedUserDataSupported`,
-`isGetDeclaredAgeRangeSupported`를 true로 주입하지만 해당 와이어 핸들러는 없어
-호출하면 Error가 돌아온다. 카탈로그에서는 이를 구현으로 세지 않았다.
+주의 — 이 표지 통계는 최초 감사 시점 기록이다. 당시 지적된 "상수는 true인데
+핸들러 없음" 불일치는 이후 전부 해소됐다: 지원 상수 13개 전부에 핸들러가 있고,
+iOS 전용인 isGetDeclaredAgeRangeSupported만 false가 정답이라 그렇게 주입한다.
+현행 총계는 위 갱신 절(실동작 58 · 목업 37 · 로그만 2)이 정본이다.
 
 ## 와이어 추출 실측 (index.js)
 
@@ -103,6 +121,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | H4 | window.__appsInToss (ads 하위 포함) | (직접 객체) __appsInToss.ads.* | 실동작 | 실측: 자체 번들의 저장 헬퍼 | ads.initialize/attachBanner/destroy/destroyAll 직접 호출 객체. 아래 TossAds 항목과 동일 계약 | 구현됨 | 프로브 |
 | H5 | window.__appsInTossConstants | (상수 객체) getConstant 전체 | 실동작 | 실측: 자체 번들의 뒤로가기 헬퍼 | 페이지 로드 전 주입되는 상수 객체. 개별 상수는 부록 B와 3.1 Environment 항목 참조 | 구현됨 | 프로브 |
 | H6 | intoss:// 앱 간 이동 | (WebView 이동 가로채기) intoss://<앱이름> | 실동작 | 팩토리 E2E 요구 + 셸 자체 실측 (INTOSS-ROUTING-RESULT) | intoss://<앱이름> 이동을 가로채 셸 안 번들로 전환. 이름은 bundle.json config.appName 기준(표시 이름도 허용). 없는 앱이면 안내 다이얼로그 + 브릿지 로그. intoss-private:// 은 건드리지 않는다 | 구현됨 | 수동 |
+| H7 | 모의 tossBridge (window.tossBridge·tossBridgeCall·nativeEmitter) | (직접 객체) android/assets/mock-toss-bridge.js | 목업 응답 | 자사 앱 관측 — 공개 SDK 번들에는 tossBridge·nativeEmitter 문자열이 없다. 실호스트가 주입하는 내부 표면을 자사 미니앱의 직접 호출 관측으로 재현 | tossBridge(method,args)/tossBridgeCall 호출 표면과 emitter 이벤트 채널을 H1~H3 전송 계층 위에 얹는다. 광고 결과 주입(프로필 adLoadOutcome/adShowOutcome: loaded/failed/1005, shown/failed/1005)과 eventLog 인메모리 기록(get_event_log 대조)을 포함한다. 실광고 송출·실 eventLog 적재는 검증하지 않는다. 실호스트 1005 전달 형태는 미검증 | 구현됨 | 프로브 |
 
 ## 3.1 순서 1 — 실사용
 
@@ -120,7 +139,7 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | 1-10 | TossAds.destroy | __appsInToss.ads.destroy (직접 객체) | 목업 응답 | SDK d.ts | (slotId)=>void. 슬롯 DOM 제거 | 구현됨 | 수동 |
 | 1-11 | TossAds.destroyAll | __appsInToss.ads.destroyAll (직접 객체) | 목업 응답 | SDK d.ts | ()=>void. 전 슬롯 제거 | 구현됨 | 수동 |
 | 1-12 | loadFullScreenAd | loadFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts LoadFullScreenAdEvent | 구독형. 이벤트 순서: loaded. 인자 {adGroupId}. 프로필 adLoadOutcome으로 loaded/failed/1005 주입 가능 (failed는 kind:'error' 발화, 1005는 {type:'failed',code:'1005'} 이벤트 발화 — 실호스트 1005 전달 형태는 미검증) | 구현됨 | 프로브 |
-| 1-13 | showFullScreenAd | showFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts ShowFullScreenAdEvent | 구독형. 순서: show→impression→(userEarnedReward)→dismissed. 가짜 전면 광고 표시. 프로필 adShowOutcome으로 shown/failed/1005 주입 가능 (failed는 failedToShow, 1005는 {type:'failed',code:'1005'} 발화 — 실호스트 1005 전달 형태는 미검증) | 구현됨 | 프로브 |
+| 1-13 | showFullScreenAd | showFullScreenAd (이벤트 와이어) | 목업 응답 | SDK d.ts ShowFullScreenAdEvent | 구독형. 순서: requested→show→impression→(userEarnedReward)→dismissed. 가짜 전면 광고 표시. 프로필 adShowOutcome으로 shown/failed/1005 주입 가능 (failed는 requested 뒤 failedToShow, 1005는 {type:'failed',code:'1005'} 발화 — 실호스트 1005 전달 형태는 미검증). clicked는 실광고가 없어 미발화 | 구현됨 | 프로브 |
 | 1-14 | graniteEvent (backEvent·homeEvent) | __subscribeAppEvent: backEvent / homeEvent | 실동작 | SDK d.ts GraniteEvent | 구독 후 기기 뒤로가기=backEvent, 홈 이동=homeEvent 발화. 페이로드 {} | 구현됨 | 스위트 |
 | 1-15 | Screen.close / closeView | closeView | 실동작 | SDK d.ts closeView | ()=>Promise<void>. 셸 미니앱 뷰를 실제로 닫고 홈으로 복귀 | 구현됨 | 프로브 |
 | 1-16 | Environment 상수: deviceId | getConstant('deviceId') | 실동작 | SDK d.ts | 문자열 상수. 셸은 프로필 deviceId 주입 | 구현됨 | 프로브 |
@@ -243,7 +262,8 @@ MainActivity.java의 bootstrapJs 상수·ADS_SHIM_JS에 실제 구현이 있으�
 | 상수 | 셸 주입 |
 |---|---|
 | deploymentId, deviceId, groupId, operationalEnvironment, tossAppVersion, locale, platformOS, schemeUri, appsInTossGlobals | 예 (bootstrapJs) |
-| isLoadFullScreenAdSupported, isShowFullScreenAdSupported, isOpenPDFViewerSupported, isGetServerTimeSupported, isRequestReviewSupported, isGetConsentedUserDataSupported, isGetDeclaredAgeRangeSupported | 예 (isLoad/isShowFullScreenAdSupported는 프로필 adLoadSupported/adShowSupported 반영, 기본 true — 단 핸들러 유무는 본문 표 참조) |
+| isLoadFullScreenAdSupported, isShowFullScreenAdSupported, isOpenPDFViewerSupported, isGetServerTimeSupported, isRequestReviewSupported, isGetConsentedUserDataSupported | 예, true (isLoad/isShowFullScreenAdSupported는 프로필 adLoadSupported/adShowSupported 반영, 기본 true) |
+| isGetDeclaredAgeRangeSupported | 예, false (iOS 전용 API — 안드로이드 정답값. 핸들러는 UNSUPPORTED_OS 응답) |
 | isGetCachedStatusAppsInTossAdmobSupported, isLoadAppsInTossAdmobSupported, isShowAppsInTossAdmobSupported, isRequestOneTimePurchaseSupported, isRequestTossPayPaysBillingSupported | 예 (전부 true — 0.4.1 정정) |
 | isFetchAlbumItemsSupported, safeAreaInsets | 예 (0.4.1 정정 — 감사 시점 기록이 낡았음) |
 
