@@ -10,6 +10,36 @@ injected host objects, and the bridge wire protocol.
 > "Toss" and "Apps in Toss" are names of the platform this shell reproduces
 > the *public contract* of; no endorsement is implied.
 
+![Architecture: a host CLI or MCP client pushes a .ait bundle to the shell on a real Android device, which runs it in a WebView behind the bridge contract and returns logs and verdicts](docs/architecture.svg)
+
+## Quick start
+
+Requirements: JDK 17, Android SDK (platform 34, build-tools 34.0.0),
+Node.js, and a test device with USB or wireless debugging. No Gradle.
+
+```sh
+cd android && ./build.sh                                   # build the APK
+adb install -r android/miniapp-test-shell.apk              # install on the device
+node tools/shellctl.mjs push your-app.ait --device <adb-serial>   # push + run a bundle
+node tools/shellctl.mjs cases --device <adb-serial>        # built-in test cases, JSON verdicts
+```
+
+The bundle runs immediately on the device; the bridge log is on screen and
+retrievable over the same CLI. Full instructions are in
+[INSTALL.md](INSTALL.md).
+
+## Documentation
+
+- [INSTALL.md](INSTALL.md) — build, install, load a bundle, verify the
+  environment.
+- [docs/CATALOG.md](docs/CATALOG.md) — the full 97-item feature inventory:
+  each item's public source, contract, and implementation status
+  (real / mock / log-only).
+- [docs/TELEMETRY.md](docs/TELEMETRY.md) — the anonymous usage metrics
+  batch schema and how to turn collection off.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — the clean-room rule, how to report
+  a bridge-contract mismatch, and the pull request checklist.
+
 ## Clean-room basis
 
 Every contract reproduced here comes only from public sources:
@@ -277,6 +307,13 @@ default and is deliberately narrow:
   1005 case is injected as a code-bearing event (`{type:'failed',code:'1005'}`)
   whose shape against the real host is unverified. Real ad delivery, real
   event-log upload, and console test-push receipt still need the real host.
+
+## Contributing
+
+Bug reports that pin down a bridge-contract mismatch against a public
+source are the most valuable contribution. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first: the clean-room rule there is
+binding, and `tools/scrub-check.sh` must pass before anything lands.
 
 ## License
 

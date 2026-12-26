@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" role="img" aria-label="miniapp-test-shell architecture: a host CLI or MCP client pushes a bundle to the shell on a real Android device, which runs it in a WebView with the bridge contract, and returns logs and verdicts">
+  <rect width="960" height="360" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+  </defs>
+  <g font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+    <rect x="30" y="70" width="240" height="220" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="150" y="105" text-anchor="middle" font-size="19" font-weight="700" fill="#0f172a">Host machine</text>
+    <text x="150" y="145" text-anchor="middle" font-size="15" fill="#334155">CLI (tools/shellctl.mjs)</text>
+    <text x="150" y="172" text-anchor="middle" font-size="15" fill="#334155">or any MCP client</text>
+    <text x="150" y="215" text-anchor="middle" font-size="14" fill="#64748b">push_bundle · watch</text>
+    <text x="150" y="240" text-anchor="middle" font-size="14" fill="#64748b">run_test_cases · logs</text>
+    <text x="150" y="265" text-anchor="middle" font-size="14" fill="#64748b">JSON out, exit-code verdicts</text>
+
+    <rect x="390" y="40" width="300" height="280" rx="16" fill="#eff6ff" stroke="#93c5fd"/>
+    <text x="540" y="75" text-anchor="middle" font-size="19" font-weight="700" fill="#0f172a">Real Android device</text>
+    <text x="540" y="102" text-anchor="middle" font-size="15" font-weight="600" fill="#1d4ed8">miniapp-test-shell</text>
+    <rect x="420" y="122" width="240" height="52" rx="10" fill="#ffffff" stroke="#bfdbfe"/>
+    <text x="540" y="145" text-anchor="middle" font-size="14" fill="#0f172a">Embedded MCP server</text>
+    <text x="540" y="165" text-anchor="middle" font-size="12" fill="#64748b">POST :8977/mcp · X-Shell-Token</text>
+    <rect x="420" y="188" width="240" height="52" rx="10" fill="#ffffff" stroke="#bfdbfe"/>
+    <text x="540" y="211" text-anchor="middle" font-size="14" fill="#0f172a">Bridge router + mock profile</text>
+    <text x="540" y="231" text-anchor="middle" font-size="12" fill="#64748b">97-item public contract, mocks marked</text>
+    <rect x="420" y="254" width="240" height="44" rx="10" fill="#ffffff" stroke="#bfdbfe"/>
+    <text x="540" y="281" text-anchor="middle" font-size="14" fill="#0f172a">System WebView container</text>
+
+    <rect x="760" y="110" width="170" height="140" rx="16" fill="#f0fdf4" stroke="#86efac"/>
+    <text x="845" y="150" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">Mini app</text>
+    <text x="845" y="178" text-anchor="middle" font-size="14" fill="#334155">your .ait bundle</text>
+    <text x="845" y="205" text-anchor="middle" font-size="13" fill="#64748b">runs unmodified,</text>
+    <text x="845" y="225" text-anchor="middle" font-size="13" fill="#64748b">no host app needed</text>
+
+    <line x1="270" y1="150" x2="386" y2="150" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="328" y="138" text-anchor="middle" font-size="12" fill="#334155">push .ait</text>
+    <line x1="386" y1="225" x2="274" y2="225" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="328" y="248" text-anchor="middle" font-size="12" fill="#334155">logs · verdicts</text>
+    <line x1="690" y1="180" x2="756" y2="180" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="723" y="168" text-anchor="middle" font-size="12" fill="#334155">bridge</text>
+  </g>
+</svg>
