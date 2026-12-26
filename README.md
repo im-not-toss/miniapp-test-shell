@@ -12,6 +12,23 @@ injected host objects, and the bridge wire protocol.
 
 ![Architecture: a host CLI or MCP client pushes a .ait bundle to the shell on a real Android device, which runs it in a WebView behind the bridge contract and returns logs and verdicts](docs/architecture.svg)
 
+## Why
+
+Without this shell, every on-device check of a mini app means uploading the
+bundle to the host platform's console, waiting for it to process, and opening
+it inside the host app by hand — a loop no agent can close. With the shell,
+an agent pushes a bundle, runs it on a real device, and reads back JSON
+verdicts from one CLI/MCP surface, so the build-run-judge loop closes in a
+single command:
+
+```sh
+$ node tools/shellctl.mjs cases --device <adb-serial>
+{"cases":[{"id":"probe","pass":true,"detail":"webView 159.0.8154.107 / Android 15"},{"id":"storage-roundtrip","pass":true,"detail":"set/get/remove roundtrip"},{"id":"clipboard-roundtrip","pass":true,"detail":"clipboard readback shell-selftest"},{"id":"network-status","pass":true,"detail":"WIFI"},{"id":"constants-declared-age","pass":true,"detail":"isGetDeclaredAgeRangeSupported=false"},{"id":"safe-area-insets","pass":true,"detail":"{\"top\":33,\"left\":0,\"right\":0,\"bottom\":15} (WindowInsets)"},{"id":"leaderboard-local","pass":true,"detail":"submit=SUCCESS bad=UNPARSABLE_SCORE bestDuring=12345 restored=true best=12345"},{"id":"track-viral-record","pass":true,"detail":"trackViral records=1"}]}
+```
+
+Real output from the built-in self-test cases on a physical device: 8/8 pass,
+exit code 0.
+
 ## Quick start
 
 Requirements: JDK 17, Android SDK (platform 34, build-tools 34.0.0),
@@ -250,23 +267,6 @@ no strength labels are printed, a low-band result carries a hold
 recommendation, and an abstention shows the sample-anchor comparison.
 Unmeasured items (trend, competition) are shown as 미측정, never estimated.
 Report contents are never included in the anonymous usage metrics.
-
-## Why
-
-Without this shell, every on-device check of a mini app means uploading the
-bundle to the host platform's console, waiting for it to process, and opening
-it inside the host app by hand — a loop no agent can close. With the shell,
-an agent pushes a bundle, runs it on a real device, and reads back JSON
-verdicts from one CLI/MCP surface, so the build-run-judge loop closes in a
-single command:
-
-```sh
-$ node tools/shellctl.mjs cases --device <adb-serial>
-{"cases":[{"id":"probe","pass":true,"detail":"webView 159.0.8154.107 / Android 15"},{"id":"storage-roundtrip","pass":true,"detail":"set/get/remove roundtrip"},{"id":"clipboard-roundtrip","pass":true,"detail":"clipboard readback shell-selftest"},{"id":"network-status","pass":true,"detail":"WIFI"},{"id":"constants-declared-age","pass":true,"detail":"isGetDeclaredAgeRangeSupported=false"},{"id":"safe-area-insets","pass":true,"detail":"{\"top\":33,\"left\":0,\"right\":0,\"bottom\":15} (WindowInsets)"},{"id":"leaderboard-local","pass":true,"detail":"submit=SUCCESS bad=UNPARSABLE_SCORE bestDuring=12345 restored=true best=12345"},{"id":"track-viral-record","pass":true,"detail":"trackViral records=1"}]}
-```
-
-Real output from the built-in self-test cases on a physical device: 8/8 pass,
-exit code 0.
 
 ## Build
 
