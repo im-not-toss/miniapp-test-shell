@@ -54,7 +54,7 @@ public class RankingClient {
     // 쓰고, 프로필에 값이 있으면 그 값이 우선한다. 주소는 공개 정보이고
     // 비밀은 들어가지 않는다 (인증은 앱 서명 지문 + 단기 토큰).
     public static final String DEFAULT_SERVER_URL =
-            "https://toss-ranking-server.k45414254.workers.dev";
+            "https://ranking.enghyu.com";
 
     private final Context ctx;
     private final Profile profile;

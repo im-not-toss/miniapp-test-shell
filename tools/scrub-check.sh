@@ -121,11 +121,12 @@ fi
 # still applies to the same line.
 FALSE_POSITIVES='data:video/mp4;base64|clipboard/storage/location/contacts/photos/permissions'
 
-# Reviewed public endpoint (2026-12-18 decision: public exposure accepted).
+# Reviewed public endpoint (custom domain since 2026-12-27; the previous
+# host stays live for compatibility but is no longer shipped).
 # Only this exact host is waived, and only for extra-pattern hits: the host
 # is stripped from the line and the remainder is re-scanned against the same
 # pattern, so any other internal name on the same line still blocks.
-ALLOWED_EXTRA_HOST='toss-ranking-server.k45414254.workers.dev'
+ALLOWED_EXTRA_HOST='ranking.enghyu.com'
 extra_hit_is_only_allowed_host() {
   # $1 = extra pattern, $2 = line content
   local stripped="${2//$ALLOWED_EXTRA_HOST/}"
