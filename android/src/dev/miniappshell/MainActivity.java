@@ -24,7 +24,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -37,6 +40,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -54,6 +58,7 @@ import com.google.android.play.core.review.ReviewManagerFactory;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -65,6 +70,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * 미니앱 테스트 셸 — 명세(miniapp-test-shell-spec-2026-12-05) 구현.
@@ -86,6 +93,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private static final int CARD_HAIR = Color.rgb(229, 229, 234);
     private static final int BLUE = Color.rgb(0, 122, 255);
     private static final int RED = Color.rgb(255, 59, 48);
+    private static final int GREEN = Color.rgb(36, 138, 61);
+    private static final int AMBER = Color.rgb(191, 118, 0);
 
     private static final int SCREEN_HOME = 0;
     private static final int SCREEN_DETAIL = 1;
@@ -109,7 +118,11 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private TextView consoleTabApps;
     private TextView consoleTabRankings;
     private TextView consoleTabKimchi;
-    private int consoleTab = 0; // 0=앱, 1=순위, 2=김치
+    private TextView consoleTabPrecheck;
+    private int consoleTab = 0; // 0=앱, 1=순위, 2=김치, 3=심사 점검
+    private final ReviewPrecheck.Input precheckInput = new ReviewPrecheck.Input();
+    private String precheckLoadedBundleLabel = "";
+    private ReviewPrecheck.Result precheckLastResult;
     // 콘솔 목록 렌더 세대. 탭·화면 전환마다 올리고, 비동기 콜백은 자기
     // 세대가 아직 현재일 때만 목록을 쓴다 (늦게 도착한 결과가 현재 탭을
     // 덮는 경합 방지).
@@ -724,6 +737,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         if (target == SCREEN_CONSOLE) {
             if (consoleTab == 1) renderRankings();
             else if (consoleTab == 2) renderKimchi();
+            else if (consoleTab == 3) renderPrecheck();
             else renderConsoleApps();
         }
     }
@@ -1955,19 +1969,22 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         title.setPadding(dp(16), dp(2), dp(16), dp(4));
         consoleScreen.addView(title);
 
-        // 콘솔 화면 안 탭: 앱(콘솔 MCP) | 순위(순위 서버 조회) | 김치(보고서 표시).
+        // 콘솔 화면 안 탭: 앱(콘솔 MCP) | 순위(순위 서버 조회) | 김치(보고서 표시) | 심사 점검.
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setPadding(dp(16), 0, dp(16), dp(4));
         consoleTabApps = textBtn("앱", 15, BLUE, v -> renderConsoleApps());
-        consoleTabApps.setPadding(0, dp(6), dp(24), dp(6));
+        consoleTabApps.setPadding(0, dp(6), dp(20), dp(6));
         tabRow.addView(consoleTabApps);
         consoleTabRankings = textBtn("순위", 15, GRAY, v -> renderRankings());
-        consoleTabRankings.setPadding(0, dp(6), dp(24), dp(6));
+        consoleTabRankings.setPadding(0, dp(6), dp(20), dp(6));
         tabRow.addView(consoleTabRankings);
         consoleTabKimchi = textBtn("김치", 15, GRAY, v -> renderKimchi());
-        consoleTabKimchi.setPadding(0, dp(6), dp(24), dp(6));
+        consoleTabKimchi.setPadding(0, dp(6), dp(20), dp(6));
         tabRow.addView(consoleTabKimchi);
+        consoleTabPrecheck = textBtn("심사 점검", 15, GRAY, v -> renderPrecheck());
+        consoleTabPrecheck.setPadding(0, dp(6), 0, dp(6));
+        tabRow.addView(consoleTabPrecheck);
         consoleScreen.addView(tabRow);
 
         consoleStatus = new TextView(this);
@@ -2044,7 +2061,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
     private void refreshConsoleTabs() {
         if (consoleTabApps == null || consoleTabRankings == null
-                || consoleTabKimchi == null) return;
+                || consoleTabKimchi == null || consoleTabPrecheck == null) return;
         consoleTabApps.setTextColor(consoleTab == 0 ? BLUE : GRAY);
         consoleTabApps.setTypeface(consoleTab == 0
                 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -2053,6 +2070,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         consoleTabKimchi.setTextColor(consoleTab == 2 ? BLUE : GRAY);
         consoleTabKimchi.setTypeface(consoleTab == 2
+                ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        consoleTabPrecheck.setTextColor(consoleTab == 3 ? BLUE : GRAY);
+        consoleTabPrecheck.setTypeface(consoleTab == 3
                 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     }
 
@@ -2488,6 +2508,493 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 : legalGate.optString("note", "");
         consoleRow(legalCard, "판정: " + legalStatus,
                 legalNote.isEmpty() ? null : legalNote, true, null);
+    }
+
+    // ------------------------------------------------- 콘솔 화면 심사 점검 탭
+    //
+    // 반려 사유·콘솔 규격(R1~R10) 사전 점검 표면 (무료 기본 기능).
+    // 입력과 번들 HTML 스캔은 로컬 순수 Java 규칙 엔진(ReviewPrecheck)으로만
+    // 수행하며 네트워크·텔레메트리를 쓰지 않는다.
+
+    private EditText precheckEditText(String hint, String value, int inputType, int minLines) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setText(value == null ? "" : value);
+        et.setTextSize(14);
+        et.setTextColor(INK);
+        et.setHintTextColor(GRAY);
+        et.setInputType(inputType);
+        if (minLines <= 1) {
+            et.setSingleLine(true);
+        } else {
+            et.setSingleLine(false);
+            et.setMinLines(minLines);
+            et.setMaxLines(minLines + 4);
+            et.setGravity(Gravity.TOP | Gravity.START);
+        }
+        GradientDrawable bgd = new GradientDrawable();
+        bgd.setColor(BG);
+        bgd.setCornerRadius(dp(10));
+        et.setBackground(bgd);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return et;
+    }
+
+    private void addPrecheckField(LinearLayout card, String label, View field, boolean first) {
+        if (!first) card.addView(hairline(CARD_HAIR));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(16), dp(10), dp(16), dp(10));
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(12);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(GRAY);
+        tv.setPadding(0, 0, 0, dp(4));
+        row.addView(tv);
+        row.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(row);
+    }
+
+    private CheckBox addPrecheckCheckbox(LinearLayout card, String label, boolean checked,
+            boolean first) {
+        if (!first) card.addView(hairline(CARD_HAIR));
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setChecked(checked);
+        cb.setTextSize(14);
+        cb.setTextColor(INK);
+        cb.setPadding(dp(8), dp(10), dp(16), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(10), dp(2), dp(10), dp(2));
+        card.addView(cb, lp);
+        return cb;
+    }
+
+    private int parseNonNegInt(EditText et) {
+        String s = et.getText().toString().trim();
+        if (s.isEmpty()) return 0;
+        try {
+            return Math.max(0, Integer.parseInt(s));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private String numText(int v) {
+        return v > 0 ? String.valueOf(v) : "";
+    }
+
+    private void renderPrecheck() {
+        final int gen = ++consoleRenderGen;
+        consoleTab = 3;
+        refreshConsoleTabs();
+        consoleCurrentApp = null;
+        consoleBack.setText("‹ 홈");
+        consoleList.removeAllViews();
+        consoleStatus.setText(precheckLastResult != null
+                ? precheckLastResult.summary()
+                : "반려 사유·콘솔 규격 사전 점검 (무료 · 로컬 실행)");
+
+        // 1. 기본 정보
+        rankingSectionLabel("기본 정보");
+        LinearLayout metaCard = consoleCard();
+        final EditText etName = precheckEditText(
+                "한국어 10자 이내 (공백 제외)", precheckInput.appName,
+                InputType.TYPE_CLASS_TEXT, 1);
+        addPrecheckField(metaCard, "앱 이름", etName, true);
+
+        final EditText etSubtitle = precheckEditText(
+                "20자 이내, 하이픈(-) 불가", precheckInput.subtitle,
+                InputType.TYPE_CLASS_TEXT, 1);
+        addPrecheckField(metaCard, "부제", etSubtitle, false);
+
+        final EditText etCategory = precheckEditText(
+                "예: 도구 > 일정·할 일 > 집중·타이머", precheckInput.category,
+                InputType.TYPE_CLASS_TEXT, 1);
+        addPrecheckField(metaCard, "카테고리 (선택)", etCategory, false);
+
+        final EditText etKeywords = precheckEditText(
+                "1~10개, 쉼표 구분 (한글·영문·숫자·공백만)", precheckInput.keywords,
+                InputType.TYPE_CLASS_TEXT, 1);
+        addPrecheckField(metaCard, "키워드 (쉼표 구분)", etKeywords, false);
+
+        // 2. 이미지 규격
+        rankingSectionLabel("이미지 규격");
+        LinearLayout mediaCard = consoleCard();
+        LinearLayout logoRow = new LinearLayout(this);
+        logoRow.setOrientation(LinearLayout.HORIZONTAL);
+        logoRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText etLogoW = precheckEditText(
+                "가로 600", numText(precheckInput.logoWidth), InputType.TYPE_CLASS_NUMBER, 1);
+        final EditText etLogoH = precheckEditText(
+                "세로 600", numText(precheckInput.logoHeight), InputType.TYPE_CLASS_NUMBER, 1);
+        logoRow.addView(etLogoW, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView logoX = new TextView(this);
+        logoX.setText(" × ");
+        logoX.setTextSize(15);
+        logoX.setTextColor(GRAY);
+        logoRow.addView(logoX);
+        logoRow.addView(etLogoH, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addPrecheckField(mediaCard, "로고 크기 (px, 600×600)", logoRow, true);
+
+        final EditText etShotCount = precheckEditText(
+                "최소 3장", numText(precheckInput.screenshotCount),
+                InputType.TYPE_CLASS_NUMBER, 1);
+        addPrecheckField(mediaCard, "스크린샷 개수", etShotCount, false);
+
+        LinearLayout shotRow = new LinearLayout(this);
+        shotRow.setOrientation(LinearLayout.HORIZONTAL);
+        shotRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText etShotW = precheckEditText(
+                "가로 636 / 1504", numText(precheckInput.screenshotWidth),
+                InputType.TYPE_CLASS_NUMBER, 1);
+        final EditText etShotH = precheckEditText(
+                "세로 1048 / 741", numText(precheckInput.screenshotHeight),
+                InputType.TYPE_CLASS_NUMBER, 1);
+        shotRow.addView(etShotW, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView shotX = new TextView(this);
+        shotX.setText(" × ");
+        shotX.setTextSize(15);
+        shotX.setTextColor(GRAY);
+        shotRow.addView(shotX);
+        shotRow.addView(etShotH, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addPrecheckField(mediaCard, "스크린샷 크기 (px, 636×1048 또는 1504×741)", shotRow, false);
+
+        // 3. 번들 HTML 스캔
+        rankingSectionLabel("번들 HTML 스캔");
+        LinearLayout htmlCard = consoleCard();
+        final String[] fullHtmlRef = new String[]{precheckInput.html};
+        final boolean[] programmaticHtmlEdit = new boolean[]{false};
+
+        final TextView htmlInfo = new TextView(this);
+        htmlInfo.setTextSize(12);
+        htmlInfo.setTextColor(GRAY);
+        htmlInfo.setText(precheckLoadedBundleLabel.isEmpty()
+                ? "HTML을 직접 붙여넣거나 셸 번들을 선택하세요"
+                : precheckLoadedBundleLabel);
+
+        final EditText etHtml = precheckEditText(
+                "index.html 코드를 붙여넣으세요",
+                trimHtmlForEditor(precheckInput.html),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, 4);
+        etHtml.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (programmaticHtmlEdit[0]) return;
+                fullHtmlRef[0] = s.toString();
+                precheckLoadedBundleLabel = "";
+                htmlInfo.setText(s.length() == 0
+                        ? "HTML을 직접 붙여넣거나 셸 번들을 선택하세요"
+                        : "직접 입력됨 (" + s.length() + "자)");
+            }
+        });
+
+        LinearLayout htmlTop = new LinearLayout(this);
+        htmlTop.setOrientation(LinearLayout.VERTICAL);
+        htmlTop.setPadding(dp(16), dp(12), dp(16), dp(10));
+        LinearLayout htmlBtns = new LinearLayout(this);
+        htmlBtns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView clearHtmlBtn = textBtn("비우기", 13, GRAY, v -> {
+            programmaticHtmlEdit[0] = true;
+            etHtml.setText("");
+            programmaticHtmlEdit[0] = false;
+            fullHtmlRef[0] = "";
+            precheckLoadedBundleLabel = "";
+            htmlInfo.setText("HTML을 직접 붙여넣거나 셸 번들을 선택하세요");
+        });
+        clearHtmlBtn.setPadding(dp(16), dp(4), 0, dp(4));
+
+        // 4. 사전 확인 항목 (체크박스)
+        rankingSectionLabel("사전 확인 항목");
+        LinearLayout checkCard = consoleCard();
+        final CheckBox cbSimilar = addPrecheckCheckbox(checkCard,
+                "같은 워크스페이스에 유사 앱 있음", precheckInput.hasSimilarApp, true);
+        final CheckBox cbPolicy = addPrecheckCheckbox(checkCard,
+                "부동산·금융 정책 카테고리", precheckInput.policyCategory, false);
+        final CheckBox cbMedicalAd = addPrecheckCheckbox(checkCard,
+                "의료·건강 광고 예정", precheckInput.medicalHealthAd, false);
+        final CheckBox cbGacha = addPrecheckCheckbox(checkCard,
+                "실제 경품 없는 뽑기", precheckInput.gachaWithoutRealPrize, false);
+        final CheckBox cbTerms = addPrecheckCheckbox(checkCard,
+                "이용약관 준비됨", precheckInput.termsReady, false);
+        final CheckBox cbBackExit = addPrecheckCheckbox(checkCard,
+                "최초 화면 뒤로가기 종료 구현됨",
+                precheckInput.firstScreenBackExitImplemented, false);
+
+        // 결과 영역 컨테이너 (재점검 시 입력 폼을 유지한 채 결과만 갱신)
+        final LinearLayout resultContainer = new LinearLayout(this);
+        resultContainer.setOrientation(LinearLayout.VERTICAL);
+
+        final Runnable runCheck = () -> {
+            precheckInput.appName = etName.getText().toString();
+            precheckInput.subtitle = etSubtitle.getText().toString();
+            precheckInput.category = etCategory.getText().toString();
+            precheckInput.keywords = etKeywords.getText().toString();
+            precheckInput.logoWidth = parseNonNegInt(etLogoW);
+            precheckInput.logoHeight = parseNonNegInt(etLogoH);
+            precheckInput.screenshotCount = parseNonNegInt(etShotCount);
+            precheckInput.screenshotWidth = parseNonNegInt(etShotW);
+            precheckInput.screenshotHeight = parseNonNegInt(etShotH);
+            precheckInput.html = fullHtmlRef[0] == null ? "" : fullHtmlRef[0];
+            precheckInput.hasSimilarApp = cbSimilar.isChecked();
+            precheckInput.policyCategory = cbPolicy.isChecked();
+            precheckInput.medicalHealthAd = cbMedicalAd.isChecked();
+            precheckInput.gachaWithoutRealPrize = cbGacha.isChecked();
+            precheckInput.termsReady = cbTerms.isChecked();
+            precheckInput.firstScreenBackExitImplemented = cbBackExit.isChecked();
+
+            ReviewPrecheck.Result res = ReviewPrecheck.evaluate(precheckInput);
+            precheckLastResult = res;
+            consoleStatus.setText(res.summary());
+            renderPrecheckResults(resultContainer, res);
+        };
+
+        TextView pickBundleBtn = textBtn("셸 번들 HTML 불러오기", 14, BLUE,
+                v -> showPrecheckBundlePicker(gen, fullHtmlRef, programmaticHtmlEdit,
+                        etHtml, etName, htmlInfo, runCheck));
+        pickBundleBtn.setPadding(0, dp(4), 0, dp(4));
+        htmlBtns.addView(pickBundleBtn);
+        htmlBtns.addView(clearHtmlBtn);
+        htmlTop.addView(htmlBtns);
+        htmlInfo.setPadding(0, dp(4), 0, dp(8));
+        htmlTop.addView(htmlInfo);
+        htmlTop.addView(etHtml, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        htmlCard.addView(htmlTop);
+
+        // 5. 실행/초기화 버튼 행
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionLp.topMargin = dp(14);
+
+        TextView runBtn = new TextView(this);
+        runBtn.setText("심사 점검 실행");
+        runBtn.setTextSize(15);
+        runBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        runBtn.setTextColor(Color.WHITE);
+        runBtn.setGravity(Gravity.CENTER);
+        runBtn.setPadding(dp(20), dp(12), dp(20), dp(12));
+        GradientDrawable runBg = new GradientDrawable();
+        runBg.setColor(BLUE);
+        runBg.setCornerRadius(dp(14));
+        runBtn.setBackground(runBg);
+        runBtn.setOnClickListener(v -> runCheck.run());
+        addPressDim(runBtn, dp(14), false);
+        actionRow.addView(runBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView resetBtn = textBtn("초기화", 14, GRAY, v -> {
+            resetPrecheckState();
+            renderPrecheck();
+        });
+        resetBtn.setPadding(dp(16), dp(12), dp(8), dp(12));
+        actionRow.addView(resetBtn);
+        consoleList.addView(actionRow, actionLp);
+
+        consoleList.addView(resultContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (precheckLastResult != null) {
+            renderPrecheckResults(resultContainer, precheckLastResult);
+        }
+    }
+
+    private void resetPrecheckState() {
+        precheckInput.appName = "";
+        precheckInput.subtitle = "";
+        precheckInput.category = "";
+        precheckInput.keywords = "";
+        precheckInput.logoWidth = 0;
+        precheckInput.logoHeight = 0;
+        precheckInput.screenshotCount = 0;
+        precheckInput.screenshotWidth = 0;
+        precheckInput.screenshotHeight = 0;
+        precheckInput.html = "";
+        precheckInput.hasSimilarApp = false;
+        precheckInput.policyCategory = false;
+        precheckInput.medicalHealthAd = false;
+        precheckInput.gachaWithoutRealPrize = false;
+        precheckInput.termsReady = false;
+        precheckInput.firstScreenBackExitImplemented = false;
+        precheckLoadedBundleLabel = "";
+        precheckLastResult = null;
+    }
+
+    private static String trimHtmlForEditor(String html) {
+        if (html == null) return "";
+        if (html.length() <= 16384) return html;
+        return html.substring(0, 16384) + "\n<!-- (표시 생략: 전체 " + html.length() + "자 스캔됨) -->";
+    }
+
+    private void showPrecheckBundlePicker(final int gen, final String[] fullHtmlRef,
+            final boolean[] programmaticHtmlEdit, final EditText etHtml,
+            final EditText etName, final TextView htmlInfo, final Runnable onLoaded) {
+        List<AppCatalog.Entry> entries = AppCatalog.scan(this);
+        if (entries.isEmpty() && currentBundle == null) {
+            toast("셸에 설치된 번들이 없어요");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(4));
+
+        final Dialog[] holder = new Dialog[1];
+        if (currentBundle != null && currentBundle.sourcesDir != null) {
+            String label = "현재 열린 번들 · " + (currentBundle.appName.isEmpty()
+                    ? currentBundle.originLabel : currentBundle.appName);
+            TextView row = settingsRow(label, null, v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                loadBundleHtmlForPrecheck(gen, currentBundle.sourcesDir, null,
+                        currentBundle.appName, fullHtmlRef, programmaticHtmlEdit,
+                        etHtml, etName, htmlInfo, onLoaded);
+            });
+            box.addView(row);
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            final AppCatalog.Entry e = entries.get(i);
+            if (!e.hasBundle()) continue;
+            if (box.getChildCount() > 0) box.addView(hairline(CARD_HAIR));
+            String title = e.displayName.isEmpty() ? e.appName : e.displayName;
+            TextView row = settingsRow(title, e.deploymentId, v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                loadBundleHtmlForPrecheck(gen, e.dirFile, e.aitFile,
+                        title, fullHtmlRef, programmaticHtmlEdit,
+                        etHtml, etName, htmlInfo, onLoaded);
+            });
+            box.addView(row);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        holder[0] = styledDialog("번들 선택", sv, new DialogBtn("닫기", GRAY, true, null));
+    }
+
+    private void loadBundleHtmlForPrecheck(final int gen, final File dirFile,
+            final File aitFile, final String label, final String[] fullHtmlRef,
+            final boolean[] programmaticHtmlEdit, final EditText etHtml,
+            final EditText etName, final TextView htmlInfo, final Runnable onLoaded) {
+        new Thread(() -> {
+            try {
+                final String html = readBundleIndexHtml(dirFile, aitFile);
+                runOnUiThread(() -> {
+                    if (gen != consoleRenderGen) return;
+                    fullHtmlRef[0] = html;
+                    precheckLoadedBundleLabel = "불러온 번들: " + label
+                            + " (" + html.length() + "자)";
+                    htmlInfo.setText(precheckLoadedBundleLabel);
+                    programmaticHtmlEdit[0] = true;
+                    etHtml.setText(trimHtmlForEditor(html));
+                    programmaticHtmlEdit[0] = false;
+                    if (etName.getText().toString().trim().isEmpty() && !label.isEmpty()) {
+                        etName.setText(label);
+                    }
+                    onLoaded.run();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("번들 HTML을 읽지 못했어요: " + e.getMessage()));
+            }
+        }, "precheck-html-load").start();
+    }
+
+    private String readBundleIndexHtml(File dirFile, File aitFile) throws Exception {
+        if (dirFile != null) {
+            File f = new File(dirFile, "sources/index.html");
+            if (!f.isFile()) f = new File(dirFile, "index.html");
+            if (!f.isFile()) throw new Exception("index.html을 찾지 못했어요");
+            return new String(BundleLoader.readAll(f), "UTF-8");
+        }
+        if (aitFile != null) {
+            try (ZipFile zf = new ZipFile(BundleLoader.cleanedCopy(this, aitFile))) {
+                ZipEntry entry = zf.getEntry("sources/index.html");
+                if (entry == null) entry = zf.getEntry("index.html");
+                if (entry == null) throw new Exception("번들 안에 index.html이 없어요");
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                try (InputStream is = zf.getInputStream(entry)) {
+                    int n;
+                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                }
+                return new String(bos.toByteArray(), "UTF-8");
+            }
+        }
+        throw new Exception("번들 경로가 없어요");
+    }
+
+    private void renderPrecheckResults(LinearLayout container, final ReviewPrecheck.Result res) {
+        container.removeAllViews();
+
+        TextView label = new TextView(this);
+        label.setText("점검 결과");
+        label.setTextSize(13);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTextColor(GRAY);
+        label.setPadding(dp(4), dp(14), dp(4), dp(6));
+        container.addView(label);
+
+        // 요약 + 복사 카드
+        LinearLayout sumCard = makeWhiteCard();
+        LinearLayout sumRow = new LinearLayout(this);
+        sumRow.setOrientation(LinearLayout.HORIZONTAL);
+        sumRow.setGravity(Gravity.CENTER_VERTICAL);
+        sumRow.setPadding(dp(18), dp(14), dp(18), dp(14));
+
+        TextView sumTv = new TextView(this);
+        sumTv.setText(res.summary());
+        sumTv.setTextSize(15);
+        sumTv.setTypeface(Typeface.DEFAULT_BOLD);
+        sumTv.setTextColor(res.dangerCount > 0 ? RED
+                : (res.warnCount > 0 ? AMBER : GREEN));
+        sumRow.addView(sumTv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView copyBtn = textBtn("결과 복사", 14, BLUE, v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(
+                        "review-precheck", res.formatReport(precheckInput)));
+                toast("점검 결과를 클립보드에 복사했어요");
+            }
+        });
+        copyBtn.setPadding(dp(12), dp(4), 0, dp(4));
+        sumRow.addView(copyBtn);
+        sumCard.addView(sumRow);
+        container.addView(sumCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 항목별 체크리스트 카드
+        LinearLayout listCard = makeWhiteCard();
+        for (int i = 0; i < res.items.size(); i++) {
+            ReviewPrecheck.CheckItem item = res.items.get(i);
+            int color = item.level == ReviewPrecheck.Level.DANGER ? RED
+                    : (item.level == ReviewPrecheck.Level.WARN ? AMBER : GREEN);
+            String title = "[" + item.level.label + "] " + item.title
+                    + " (" + item.ruleId + ")";
+            String sub = item.detail + "\n근거: " + item.basis;
+            consoleRow(listCard, title, sub, i == 0, color, null);
+        }
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        listLp.topMargin = dp(12);
+        container.addView(listCard, listLp);
+    }
+
+    private LinearLayout makeWhiteCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bgd = new GradientDrawable();
+        bgd.setColor(Color.WHITE);
+        bgd.setCornerRadius(dp(20));
+        card.setBackground(bgd);
+        return card;
     }
 
     private void showConsoleApps(JSONArray workspaces) {
