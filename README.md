@@ -217,8 +217,9 @@ not a bundle the shell can run.
 
 ## 순위 표면 (rankings surface)
 
-The console screen has three tabs: 앱 (console MCP, above), 순위
-(rankings), and 김치 (kimchi-test report, below). The rankings tab is a native shell surface, not a bridge
+The console screen has four tabs: 앱 (console MCP, above), 순위
+(rankings), 김치 (kimchi-test report, below), and 심사 점검 (review
+precheck, below). The rankings tab is a native shell surface, not a bridge
 method, so it is not part of the bridge catalog
 ([docs/CATALOG.md](docs/CATALOG.md) covers the wire protocol only).
 
@@ -267,6 +268,33 @@ no strength labels are printed, a low-band result carries a hold
 recommendation, and an abstention shows the sample-anchor comparison.
 Unmeasured items (trend, competition) are shown as 미측정, never estimated.
 Report contents are never included in the anonymous usage metrics.
+
+## 심사 점검 표면 (review precheck surface)
+
+The console screen's 심사 점검 tab is a pre-submission checklist for the
+Apps in Toss review: it checks the console registration values and the
+bundle HTML against known rejection reasons and console size rules
+before you submit. It runs entirely on the device — no console
+connection, network, or telemetry is involved, so the tab works before
+you ever sign in.
+
+You enter the app name, subtitle, category, and keywords; the logo size
+(600×600); and the screenshot count (at least 3) and size (636×1048 or
+1504×741). For the HTML scan you can load `index.html` from a bundle
+already in the shell or paste the code directly; loading a bundle also
+fills in the app name when it is empty and re-runs the check right away.
+Six checkboxes cover things the shell cannot see by itself: a similar
+app in the same workspace, a real-estate/finance policy category,
+medical/health ads, a draw with no real prize, terms of service ready,
+and back-button exit on the first screen.
+
+Running the check shows a 위험 / 주의 / 통과 (danger / warning / pass)
+count summary and a checklist sorted by severity, each item with its
+detail and 근거 (basis). "결과 복사" copies the full report as text.
+The check is a local rule engine over what you typed and the HTML you
+gave it — it flags likely rejection causes early, it does not submit
+anything or guarantee approval. Inputs and results are never included
+in the anonymous usage metrics.
 
 ## Build
 

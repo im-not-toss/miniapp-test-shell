@@ -33,6 +33,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -85,16 +86,19 @@ import java.util.zip.ZipFile;
  */
 public class MainActivity extends Activity implements BridgeRouter.Host, ShellServer.BootstrapProvider {
 
-    // 색 토큰 (정본 §4)
+    // 색 토큰 (정본 §4). 상태색은 흰 배경·BG 배경·흰 글자 배경 어느
+    // 쪽으로 써도 대비 4.5:1 이상이 되게 잡았다 (2026-12-29 실측 계산:
+    // BLUE 5.45/4.88, RED 5.75/5.15, GREEN 5.95/5.33, AMBER 5.59/5.01,
+    // GRAY 5.07/4.54 — 흰/BG 순).
     private static final int BG = Color.rgb(242, 242, 247);
     private static final int INK = Color.rgb(28, 28, 30);
     private static final int GRAY = Color.rgb(110, 110, 115);
     private static final int HAIR = Color.rgb(198, 198, 200);
     private static final int CARD_HAIR = Color.rgb(229, 229, 234);
-    private static final int BLUE = Color.rgb(0, 122, 255);
-    private static final int RED = Color.rgb(255, 59, 48);
-    private static final int GREEN = Color.rgb(36, 138, 61);
-    private static final int AMBER = Color.rgb(191, 118, 0);
+    private static final int BLUE = Color.rgb(0, 100, 220);
+    private static final int RED = Color.rgb(200, 30, 20);
+    private static final int GREEN = Color.rgb(25, 115, 45);
+    private static final int AMBER = Color.rgb(150, 90, 0);
 
     private static final int SCREEN_HOME = 0;
     private static final int SCREEN_DETAIL = 1;
@@ -112,6 +116,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
     private LinearLayout detailScreen;
     private LinearLayout runScreen;
     private LinearLayout consoleScreen;
+    private ScrollView consoleScroll;
     private LinearLayout consoleList;
     private TextView consoleStatus;
     private TextView consoleBack;
@@ -403,6 +408,22 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         return (int) (v * density + 0.5f);
     }
 
+    /**
+     * 클릭 가능한 뷰를 스크린리더에 버튼 역할로 읽히게 한다. 이 앱의
+     * 버튼은 대부분 TextView·컨테이너라 역할이 없으면 그냥 글자로 읽힌다.
+     */
+    private void markAsButton(View v) {
+        v.setFocusable(true);
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host,
+                    AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.Button");
+            }
+        });
+    }
+
     private TextView textBtn(String label, int sp, int color, View.OnClickListener onClick) {
         TextView t = new TextView(this);
         t.setText(label);
@@ -412,6 +433,18 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setOnClickListener(onClick);
         addPressTextDim(t, color);
+        markAsButton(t);
+        // 접근성 이름은 라벨을 따라간다. 라벨이 나중에 바뀌는 버튼
+        // (뒤로가기, 펼치기/접기, 액세서리)도 이름이 어긋나지 않게
+        // 텍스트 변경을 감시해 contentDescription을 같이 갱신한다.
+        t.setContentDescription(label == null || label.isEmpty() ? null : label);
+        t.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                t.setContentDescription(s.length() == 0 ? null : s.toString());
+            }
+        });
         return t;
     }
 
@@ -641,6 +674,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         playWrap.setGravity(Gravity.CENTER);
         playWrap.setPadding(0, dp(10), 0, dp(14));
         detailPlay = new GlyphView(this, GlyphView.PLAY);
+        detailPlay.setContentDescription("실행");
+        markAsButton(detailPlay);
         detailPlay.setOnClickListener(v -> playDetail());
         addPressDim(detailPlay, 0, true);
         playWrap.addView(detailPlay, new LinearLayout.LayoutParams(dp(56), dp(56)));
@@ -888,6 +923,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             row.addView(action);
         }
         if (onClick != null) {
+            row.setContentDescription(title);
+            markAsButton(row);
             row.setOnClickListener(onClick);
             addPressDim(row, 0, false);
         }
@@ -1059,12 +1096,17 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         dp2.gravity = Gravity.TOP | Gravity.END;
         dp2.setMargins(0, dp(2), dp(2), 0);
         tile.addView(dotsHit, dp2);
+        dotsHit.setContentDescription(e.displayName + " 상세");
+        markAsButton(dotsHit);
         dotsHit.setOnClickListener(v -> {
             if ("__probe".equals(e.appName)) openProbeDetail();
             else openDetail(e);
         });
         addPressDim(dotsHit, 0, true);
 
+        tile.setContentDescription(e.displayName
+                + (e.hasBundle() || "__probe".equals(e.appName) ? " 실행" : " 상세"));
+        markAsButton(tile);
         tile.setOnClickListener(v -> {
             if ("__probe".equals(e.appName)) {
                 loadProbe();
@@ -1751,6 +1793,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         t.setTextColor(INK);
         t.setPadding(dp(20), dp(14), dp(20), dp(14));
         if (onClick != null) {
+            t.setContentDescription(label);
+            markAsButton(t);
             t.setOnClickListener(onClick);
             addPressDim(t, 0, false);
         }
@@ -1996,9 +2040,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         consoleList = new LinearLayout(this);
         consoleList.setOrientation(LinearLayout.VERTICAL);
         consoleList.setPadding(dp(16), 0, dp(16), dp(16));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(consoleList);
-        consoleScreen.addView(scroll, new LinearLayout.LayoutParams(
+        consoleScroll = new ScrollView(this);
+        consoleScroll.addView(consoleList);
+        consoleScreen.addView(consoleScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
@@ -2053,6 +2097,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             row.addView(s);
         }
         if (onClick != null) {
+            row.setContentDescription(title);
+            markAsButton(row);
             row.setOnClickListener(onClick);
             addPressDim(row, 0, false);
         }
@@ -2755,6 +2801,13 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             precheckLastResult = res;
             consoleStatus.setText(res.summary());
             renderPrecheckResults(resultContainer, res);
+            // 실행 직후 결과가 폼 아래에 붙어 화면 밖에 남지 않게
+            // 결과 영역으로 스크롤한다. 탭 진입 시 기존 결과 복원
+            // 렌더에서는 스크롤하지 않는다 (여기 runCheck에서만).
+            if (consoleScroll != null) {
+                consoleScroll.post(() -> consoleScroll.smoothScrollTo(
+                        0, resultContainer.getTop()));
+            }
         };
 
         TextView pickBundleBtn = textBtn("셸 번들 HTML 불러오기", 14, BLUE,
@@ -2789,6 +2842,8 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         runBg.setColor(BLUE);
         runBg.setCornerRadius(dp(14));
         runBtn.setBackground(runBg);
+        runBtn.setContentDescription("심사 점검 실행");
+        markAsButton(runBtn);
         runBtn.setOnClickListener(v -> runCheck.run());
         addPressDim(runBtn, dp(14), false);
         actionRow.addView(runBtn, new LinearLayout.LayoutParams(
@@ -2865,7 +2920,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             if (!e.hasBundle()) continue;
             if (box.getChildCount() > 0) box.addView(hairline(CARD_HAIR));
             String title = e.displayName.isEmpty() ? e.appName : e.displayName;
-            TextView row = settingsRow(title, e.deploymentId, v -> {
+            // 배포 ID(UUID)는 선택에 도움이 안 돼 노출하지 않는다.
+            // 표시 이름과 appName이 다를 때만 appName을 보조로 붙인다.
+            TextView row = settingsRow(title,
+                    title.equals(e.appName) ? null : e.appName, v -> {
                 if (holder[0] != null) holder[0].dismiss();
                 loadBundleHtmlForPrecheck(gen, e.dirFile, e.aitFile,
                         title, fullHtmlRef, programmaticHtmlEdit,
