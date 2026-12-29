@@ -29,6 +29,22 @@ $ node tools/shellctl.mjs cases --device <adb-serial>
 Real output from the built-in self-test cases on a physical device: 8/8 pass,
 exit code 0.
 
+## On a real device
+
+Captured on a physical Android device running shell 0.8.0. Left: the
+[`examples/hello-demo`](examples/hello-demo) bundle running in the shell —
+each tap sends an `eventLog` bridge call and the run timeline below the
+WebView records it. Middle: the review precheck tab, which checks a
+submission against the platform's documented rejection rules locally.
+Right: the console tab before account authorization.
+
+| Demo bundle + bridge timeline | Review precheck | Console |
+| --- | --- | --- |
+| <img src="docs/assets/demo.gif" width="240" alt="hello-demo bundle running in the shell; taps increment a counter and eventLog entries appear in the run timeline"> | <img src="docs/assets/review-precheck.png" width="240" alt="Review precheck tab with app name, subtitle, category, keyword and image-size fields"> | <img src="docs/assets/console.png" width="240" alt="Console tab showing the not-connected state and the connect action"> |
+
+A still of the same demo run, after three taps:
+[`docs/assets/demo-run.png`](docs/assets/demo-run.png).
+
 ## Quick start
 
 Requirements: JDK 17, Android SDK (platform 34, build-tools 34.0.0),

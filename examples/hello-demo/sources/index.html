@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hello-demo</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:48px 28px;background:#fff;color:#191f28}
+h1{font-size:30px;margin:0 0 8px}
+p{color:#6b7684;font-size:16px;line-height:1.5}
+#count{font-size:72px;font-weight:700;margin:36px 0 8px}
+button{font-size:18px;font-weight:600;color:#fff;background:#3182f6;border:0;border-radius:14px;padding:16px 28px;width:100%}
+</style></head><body>
+<h1>hello-demo</h1>
+<p>A minimal mini app bundle running in miniapp-test-shell on a real device. Every tap sends an <code>eventLog</code> bridge call; watch the run timeline below.</p>
+<div id="count">0</div>
+<button id="tap">Tap me</button>
+<script>
+let n=0;
+document.getElementById('tap').addEventListener('click',function(){
+  n++;document.getElementById('count').textContent=n;
+  if(window.ReactNativeWebView){
+    window.ReactNativeWebView.postMessage(JSON.stringify({
+      type:'bridge',bridgeId:'demo',
+      body:{method:'eventLog',eventId:'e'+n,
+        args:[{log_name:'demo_tap',log_type:'event',params:{count:n}}]}
+    }));
+  }
+});
+</script></body></html>
