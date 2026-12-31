@@ -54,6 +54,9 @@ public class ControlServer {
         /** 인메모리 eventLog 기록을 비운다. */
         JSONObject clearEventLog() throws Exception;
 
+        /** WebView 캐시·localStorage·쿠키를 비운다 (콜드 상태 검증용). */
+        JSONObject clearWebData() throws Exception;
+
         /** 광고 목업 프로필 패치 (허용 키만 받는다). */
         JSONObject setProfilePatch(JSONObject patch) throws Exception;
 
@@ -345,10 +348,14 @@ public class ControlServer {
         tools.put(tool("clear_event_log",
                 "인메모리 eventLog 기록을 비운다. 브릿지 로그 파일은 지우지 않는다.",
                 new JSONObject(), new String[]{}));
+        tools.put(tool("clear_web_data",
+                "WebView 캐시·localStorage·쿠키를 비운다. 콜드 상태(첫 실행) 검증 전에 쓴다.",
+                new JSONObject(), new String[]{}));
         tools.put(tool("set_profile",
                 "광고 목업 프로필을 바꾼다. 허용 키: adLoadOutcome(loaded|failed|1005),"
                         + " adShowOutcome(shown|failed|1005), adLoadSupported/adShowSupported"
-                        + " (boolean), adLoadDelayMs/adShowDurationMs (ms), adReward (boolean)."
+                        + " (boolean), adLoadDelayMs/adShowDurationMs (ms), adReward (boolean),"
+                        + " apiProxyBase (상대 경로 API 프록시 대상 URL, 빈 값이면 끔)."
                         + " 다음 구독부터 적용되고 profile.json에 저장된다.",
                 new JSONObject().put("patch", new JSONObject()
                         .put("type", "object").put("description", "바꿀 광고 목업 필드")),
@@ -472,6 +479,9 @@ public class ControlServer {
             }
             case "clear_event_log":
                 payload = handler.clearEventLog();
+                break;
+            case "clear_web_data":
+                payload = handler.clearWebData();
                 break;
             case "set_profile": {
                 JSONObject patch = args.optJSONObject("patch");

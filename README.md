@@ -61,6 +61,41 @@ The bundle runs immediately on the device; the bridge log is on screen and
 retrievable over the same CLI. Full instructions are in
 [INSTALL.md](INSTALL.md).
 
+## Relative-path APIs, data assertions, cold state
+
+Mini apps commonly call their API with a relative path, expecting the host
+origin to route it. The shell accepts that premise: a bundle is mounted
+under `/<appName>/` (not the server root), and any request that is not a
+bundle file is treated as a relative-path API call. Set `apiProxyBase` and
+the shell proxies those requests (GET/POST, body and content type included)
+to that origin:
+
+```sh
+node tools/shellctl.mjs profile-set apiProxyBase=https://example.com --device <adb-serial>
+```
+
+With no `apiProxyBase` set, such a request returns a 404 JSON body that
+explains the setting instead of failing silently. Absolute asset paths
+(`/assets/...`) keep working when the file exists in the bundle. Pages can
+also read `window.__SHELL_MOUNT_PATH__` and
+`window.__SHELL_API_PROXY_BASE__` if they want the values explicitly.
+
+Built-in cases only prove the shell works. To prove the app loaded data,
+assert against the running page:
+
+```sh
+node tools/shellctl.mjs assert --device <adb-serial> \
+  --selector '.card' --min-count 3 --absent-text 'failed to load'
+node tools/shellctl.mjs assert --device <adb-serial> --video --wait-ms 15000
+```
+
+`assert` polls over CDP until every assertion passes or the timeout hits,
+prints per-assertion JSON verdicts, and exits 1 on failure. For cold-state
+(first-run) verification, clear WebView cache, localStorage, and cookies
+first with `node tools/shellctl.mjs clear --device <adb-serial>`.
+`push` and `run` also print the bundle age and warn when it is older than
+24 hours, so a stale bundle is not mistaken for the current build.
+
 ## Documentation
 
 - [INSTALL.md](INSTALL.md) — build, install, load a bundle, verify the

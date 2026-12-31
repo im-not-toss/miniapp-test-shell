@@ -5,7 +5,7 @@
 // The control plane of the shell is MCP (Streamable HTTP) on the device:
 //   POST http://<device>:8977/mcp   (JSON-RPC, header `X-Shell-Token: <token>`)
 // Tools: push_bundle, run_bundle, get_status, get_bridge_log, get_probe_dump,
-//        run_test_cases, get_event_log, clear_event_log, set_profile,
+//        run_test_cases, get_event_log, clear_event_log, clear_web_data, set_profile,
 //        console_auth_start, console_auth_status,
 //        console_auth_clear, console_call, telemetry_status, telemetry_set_enabled,
 //        get_rankings, push_kimchi_report.
@@ -42,7 +42,8 @@ Commands:
                          adShowOutcome=shown|failed|1005,
                          adLoadSupported/adShowSupported=true|false,
                          adLoadDelayMs/adShowDurationMs=<ms>, adReward=true|false,
-                         rankingServerUrl=<url>, rankingAppSignature=<sha256>
+                         rankingServerUrl=<url>, rankingAppSignature=<sha256>,
+                         apiProxyBase=<url> (relative-path API proxy target; empty disables)
   rankings [--surface top100]
                          Current mini-app rankings (MCP get_rankings): pinned apps
                          plus the TOP list, with captured_at; stale=true when offline
@@ -52,6 +53,17 @@ Commands:
   probe                  Probe dump: device, WebView, screen, safe-area insets (MCP get_probe_dump)
   cases [name ...]       Run built-in test cases on the shell (MCP run_test_cases)
   run [--path <path>]    Run a bundle already on the device (no --path re-runs the last bundle)
+  clear                  Clear WebView cache/localStorage/cookies (MCP clear_web_data);
+                         run before a bundle for cold-state (first-run) verification
+  assert [options]       Data assertions against the running page via CDP (needs --device).
+                         At least one assertion is required; exit 1 when any fails.
+                           --selector <css> --min-count <n>   element count >= n (default 1)
+                           --video                            a <video> has readyState>=2 and currentTime>0
+                           --present-text <text>              page text contains text
+                           --absent-text <text>               page text does not contain text
+                           --timeout-ms <n>                   poll until pass or timeout (default 10000)
+                           --wait-ms <n>                      alias budget for --video polling
+                           --cdp-port <port>                  local CDP forward port (default 19222)
   console status         Console MCP (ait-console) authorization status
   console start          Start console OAuth in the shell app (opens the authorize page)
   console clear          Disconnect the console authorization (deletes stored tokens)
@@ -98,7 +110,9 @@ function printJson(value) {
 
 // ---------- argument parsing ----------
 
-const VALUE_OPTIONS = new Set(['device', 'host', 'token', 'port', 'tail', 'path', 'name', 'surface']);
+const VALUE_OPTIONS = new Set(['device', 'host', 'token', 'port', 'tail', 'path', 'name', 'surface',
+  'selector', 'min-count', 'absent-text', 'present-text', 'timeout-ms', 'wait-ms', 'cdp-port']);
+const FLAG_OPTIONS = new Set(['video']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -108,6 +122,11 @@ function parseArgs(argv) {
     if (arg.startsWith('--')) {
       const eq = arg.indexOf('=');
       const name = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
+      if (FLAG_OPTIONS.has(name)) {
+        if (eq >= 0) fail(`option --${name} takes no value`);
+        opts[name] = true;
+        continue;
+      }
       if (!VALUE_OPTIONS.has(name)) fail(`unknown option: --${name}`);
       let value;
       if (eq >= 0) {
@@ -289,11 +308,24 @@ async function withConn(opts, fn) {
   }
 }
 
+// Bundle freshness: age in hours from mtime; warn past 24h so a stale
+// bundle is never mistaken for the current build.
+function bundleAge(mtimeMs) {
+  if (!mtimeMs) return {};
+  const ageHours = Math.round(((Date.now() - mtimeMs) / 3600000) * 10) / 10;
+  const stale = ageHours > 24;
+  process.stderr.write(
+    `bundle age: ${ageHours}h${stale ? ' (warning: older than 24h, may be a stale bundle)' : ''}\n`);
+  return { bundleAgeHours: ageHours, bundleStale: stale };
+}
+
 async function cmdPush(opts, positional) {
   if (positional.length !== 1) fail('push requires exactly one <file.ait> argument');
   const file = positional[0];
   if (!fs.existsSync(file)) fail(`file not found: ${file}`);
-  printJson(await withConn(opts, (conn) => doPush(conn, file)));
+  const mtimeMs = fs.statSync(file).mtimeMs;
+  const result = await withConn(opts, (conn) => doPush(conn, file));
+  printJson({ ...result, ...bundleAge(mtimeMs) });
 }
 
 async function cmdKimchiPush(opts, positional) {
@@ -332,7 +364,7 @@ const PROFILE_SET_KEYS = new Set([
   'adLoadOutcome', 'adShowOutcome',
   'adLoadSupported', 'adShowSupported', 'adReward',
   'adLoadDelayMs', 'adShowDurationMs',
-  'rankingServerUrl', 'rankingAppSignature',
+  'rankingServerUrl', 'rankingAppSignature', 'apiProxyBase',
 ]);
 const PROFILE_SET_BOOL = new Set(['adLoadSupported', 'adShowSupported', 'adReward']);
 const PROFILE_SET_INT = new Set(['adLoadDelayMs', 'adShowDurationMs']);
@@ -391,8 +423,77 @@ async function cmdCases(opts, positional) {
 
 async function cmdRun(opts, positional) {
   if (positional.length !== 0) fail('run takes no positional arguments');
-  printJson(await withConn(opts, (conn) => callTool(conn, 'run_bundle',
-    opts.path ? { path: opts.path } : {})));
+  const result = await withConn(opts, async (conn) => {
+    const r = await callTool(conn, 'run_bundle', opts.path ? { path: opts.path } : {});
+    const status = await callTool(conn, 'get_status').catch(() => ({}));
+    return { ...r, bundleMtimeMs: status.bundleMtimeMs || 0 };
+  });
+  printJson({ ...result, ...bundleAge(result.bundleMtimeMs) });
+}
+
+async function cmdClear(opts, positional) {
+  if (positional.length !== 0) fail('clear takes no positional arguments');
+  printJson(await withConn(opts, (conn) => callTool(conn, 'clear_web_data')));
+}
+
+// Data assertions against the running page. Built-in cases only prove the
+// shell works; these prove the app actually loaded data (cards rendered,
+// video playing, no failure text). Polls via CDP until all pass or timeout.
+async function cmdAssert(opts, positional) {
+  if (positional.length !== 0) fail('assert takes no positional arguments');
+  if (!opts.device) fail('assert requires --device <adb-serial> (CDP attach)');
+  const assertions = [];
+  if (opts.selector !== undefined) {
+    const min = opts['min-count'] === undefined ? 1 : Number(opts['min-count']);
+    if (!Number.isInteger(min) || min < 1) fail(`--min-count must be a positive integer: ${opts['min-count']}`);
+    assertions.push({ id: 'selector-count', selector: opts.selector, minCount: min });
+  }
+  if (opts.video) assertions.push({ id: 'video-playing' });
+  if (opts['present-text'] !== undefined) assertions.push({ id: 'present-text', text: opts['present-text'] });
+  if (opts['absent-text'] !== undefined) assertions.push({ id: 'absent-text', text: opts['absent-text'] });
+  if (assertions.length === 0) {
+    fail('assert requires at least one of --selector, --video, --present-text, --absent-text');
+  }
+  const timeoutRaw = opts['timeout-ms'] ?? opts['wait-ms'] ?? '10000';
+  const timeoutMs = Number(timeoutRaw);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0) fail(`--timeout-ms must be a non-negative integer: ${timeoutRaw}`);
+  const cdpPort = parsePort(opts['cdp-port'], '--cdp-port') ?? 19222;
+
+  const { connectCdp, sleep } = await import('./cdp-lib.mjs');
+  const cdp = await connectCdp(opts.device, cdpPort);
+  const checkExpr = `(() => {
+    const spec = ${JSON.stringify(assertions)};
+    const text = document.body ? document.body.innerText : '';
+    return spec.map((a) => {
+      if (a.id === 'selector-count') {
+        const n = document.querySelectorAll(a.selector).length;
+        return { id: a.id, pass: n >= a.minCount, detail: a.selector + ' count=' + n + ' min=' + a.minCount };
+      }
+      if (a.id === 'video-playing') {
+        const vs = [...document.querySelectorAll('video')];
+        const v = vs.find((x) => x.readyState >= 2 && x.currentTime > 0);
+        const desc = vs.map((x) => 'readyState=' + x.readyState + ' currentTime=' + x.currentTime.toFixed(2)).join(', ');
+        return { id: a.id, pass: !!v, detail: vs.length ? desc : 'no video element' };
+      }
+      if (a.id === 'present-text') {
+        return { id: a.id, pass: text.includes(a.text), detail: 'text ' + JSON.stringify(a.text) };
+      }
+      return { id: a.id, pass: !text.includes(a.text), detail: 'text ' + JSON.stringify(a.text) };
+    });
+  })()`;
+  try {
+    const deadline = Date.now() + timeoutMs;
+    let results = await cdp.evaluate(checkExpr);
+    while (!results.every((r) => r.pass) && Date.now() < deadline) {
+      await sleep(500);
+      results = await cdp.evaluate(checkExpr);
+    }
+    const ok = results.every((r) => r.pass);
+    printJson({ ok, assertions: results });
+    if (!ok) process.exitCode = 1;
+  } finally {
+    try { cdp.ws.close(); } catch {}
+  }
 }
 
 async function cmdConsole(opts, positional) {
@@ -515,6 +616,8 @@ async function main() {
     case 'probe': await cmdProbe(opts, positional); break;
     case 'cases': await cmdCases(opts, positional); break;
     case 'run': await cmdRun(opts, positional); break;
+    case 'clear': await cmdClear(opts, positional); break;
+    case 'assert': await cmdAssert(opts, positional); break;
     case 'console': await cmdConsole(opts, positional); break;
     case 'telemetry': await cmdTelemetry(opts, positional); break;
     default: fail(`unknown command: ${command}`);

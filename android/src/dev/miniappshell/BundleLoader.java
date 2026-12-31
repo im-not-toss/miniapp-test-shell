@@ -29,6 +29,7 @@ public class BundleLoader {
         public String primaryColor = "";
         public Boolean mediaPlaybackRequiresUserAction; // bundle.json config.webView 값. 없으면 null.
         public File sourcesDir;
+        public long bundleMtimeMs; // 원본 .ait(또는 번들 루트) 수정 시각. 신선도 표시용.
         public String originLabel; // 표시용 출처
     }
 
@@ -56,12 +57,16 @@ public class BundleLoader {
         deleteRecursively(staging);
         if (!staging.mkdirs()) throw new Exception("번들 폴더를 만들지 못했어요");
         unzip(ait, staging);
-        return finishLoad(staging, ait.getName());
+        BundleInfo info = finishLoad(staging, ait.getName());
+        info.bundleMtimeMs = ait.lastModified();
+        return info;
     }
 
     /** 이미 풀려 있는 번들 루트(bundle.json이 있는 폴더)에서 다시 읽는다. */
     public BundleInfo loadFromDir(File root) throws Exception {
-        return finishLoad(root, root.getName());
+        BundleInfo info = finishLoad(root, root.getName());
+        info.bundleMtimeMs = root.lastModified();
+        return info;
     }
 
     private BundleInfo finishLoad(File root, String label) throws Exception {

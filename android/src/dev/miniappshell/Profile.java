@@ -76,6 +76,10 @@ public class Profile {
     // 순위 서버 토큰 발급용 앱 서명 지문 지정값. 비어 있으면 앱 자기 서명
     // 지문을 런타임에 계산해 쓴다.
     public String rankingAppSignature = "";
+    // 상대 경로 API 프록시 대상. 미니앱이 상대 경로로 API를 호출하는 전제를
+    // 셸이 받아주기 위한 값이다. 비어 있으면 프록시 끔 — 번들 파일이 아닌
+    // 요청은 설정 안내가 담긴 404 JSON을 돌려준다. 예: "https://example.com"
+    public String apiProxyBase = "";
 
     private final File file;
 
@@ -167,6 +171,7 @@ public class Profile {
             telemetryEndpoint = o.optString("telemetryEndpoint", telemetryEndpoint);
             rankingServerUrl = o.optString("rankingServerUrl", rankingServerUrl);
             rankingAppSignature = o.optString("rankingAppSignature", rankingAppSignature);
+            apiProxyBase = o.optString("apiProxyBase", apiProxyBase);
         } catch (Exception ignored) {
             // 깨진 프로필은 기본값으로 진행하고, 원본은 덮지 않는다.
         }
@@ -205,6 +210,7 @@ public class Profile {
             o.put("telemetryEndpoint", telemetryEndpoint);
             o.put("rankingServerUrl", rankingServerUrl);
             o.put("rankingAppSignature", rankingAppSignature);
+            o.put("apiProxyBase", apiProxyBase);
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(o.toString(2).getBytes("UTF-8"));
             }

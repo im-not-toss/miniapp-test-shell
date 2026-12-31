@@ -1,6 +1,6 @@
 // 공용 CDP 헬퍼 — verify-device.mjs와 같은 연결 방식을 쓴다.
 import { execFileSync } from 'node:child_process';
-const ADB = 'adb';
+const ADB = process.env.ADB || 'adb';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function adb(serial, ...args) {
   return execFileSync(ADB, ['-s', serial, ...args], { encoding: 'utf8', timeout: 30000 }).trim();

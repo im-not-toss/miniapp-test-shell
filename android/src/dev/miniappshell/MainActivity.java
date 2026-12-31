@@ -35,11 +35,13 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebStorage;
 import android.webkit.WebViewClient;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -289,6 +291,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
 
         server = new ShellServer();
         server.setProvider(this);
+        server.setApiProxyBase(profile.apiProxyBase);
         server.setProbeFile(new File(getFilesDir(), "env-probe.html"));
         try {
             serverPort = server.start();
@@ -371,6 +374,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 JSONObject o = new JSONObject();
                 o.put("ok", true);
                 return o;
+            }
+            @Override public JSONObject clearWebData() throws Exception {
+                return controlClearWebData();
             }
             @Override public JSONObject setProfilePatch(JSONObject patch) throws Exception {
                 return applyProfilePatch(patch);
@@ -1595,6 +1601,10 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         currentBundle = info;
         urlMode = false;
         server.setRoot(info.sourcesDir);
+        // 루트가 아니라 /<appName>/ 아래에 마운트한다. 상대 경로 API
+        // 호출이 마운트 아래로 떨어져 프록시 규칙을 타게 하기 위해서다.
+        server.setMountPath(info.appName);
+        server.setApiProxyBase(profile.apiProxyBase);
         // 번들이 선언한 웹뷰 설정을 적용한다 (bundle.json config.webView).
         if (info.mediaPlaybackRequiresUserAction != null) {
             webView.getSettings().setMediaPlaybackRequiresUserGesture(
@@ -1607,7 +1617,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         }
         bridgeLog.add("host", "bundle-loaded",
                 info.appName + " deploymentId=" + info.deploymentId + " sdk=" + info.sdkVersion);
-        sessionInitialUrl = origin() + "/index.html";
+        sessionInitialUrl = origin() + "/" + server.mountPath() + "/index.html";
         webView.loadUrl(sessionInitialUrl);
         updateInfo();
     }
@@ -3464,7 +3474,13 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             c.put("isRequestOneTimePurchaseSupported", true);
             c.put("isRequestTossPayPaysBillingSupported", true);
             c.put("appsInTossGlobals", globals);
-            return "window.__appsInTossConstants=" + c.toString() + ";\n" + ADS_SHIM_JS
+            // 상대 경로 전제 규약: 앱이 읽고 싶으면 읽는 값이다. 프록시가
+            // 켜져 있으면 상대 경로 호출은 셸이 apiProxyBase로 전달한다.
+            String shellGlobals = "window.__SHELL_MOUNT_PATH__="
+                    + JSONObject.quote("/" + server.mountPath() + "/") + ";\n"
+                    + "window.__SHELL_API_PROXY_BASE__="
+                    + JSONObject.quote(profile.apiProxyBase) + ";\n";
+            return shellGlobals + "window.__appsInTossConstants=" + c.toString() + ";\n" + ADS_SHIM_JS
                     + "\n" + mockBridgeJs();
         } catch (Exception e) {
             return "/* bootstrap failed: " + e.getMessage() + " */";
@@ -3501,7 +3517,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
                 ? ("<p>로드된 번들: <b>" + escapeHtml(currentBundle.appName) + "</b>"
                 + " · deploymentId " + escapeHtml(currentBundle.deploymentId)
                 + " · SDK " + escapeHtml(currentBundle.sdkVersion) + "</p>"
-                + "<p><a href=\"/index.html\">번들 열기</a></p>")
+                + "<p><a href=\"/" + server.mountPath() + "/index.html\">번들 열기</a></p>")
                 : "<p>로드된 번들이 없어요.</p>";
         return "<!doctype html><html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -4148,6 +4164,15 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         if (patch.has("rankingAppSignature")) {
             profile.rankingAppSignature = patch.optString("rankingAppSignature", "");
         }
+        if (patch.has("apiProxyBase")) {
+            String base = patch.optString("apiProxyBase", "").trim();
+            while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+            if (!base.isEmpty() && !base.startsWith("http://") && !base.startsWith("https://")) {
+                throw new Exception("set_profile: apiProxyBase must be an http(s) URL or empty");
+            }
+            profile.apiProxyBase = base;
+            server.setApiProxyBase(base);
+        }
         profile.save();
         JSONObject o = new JSONObject();
         o.put("adLoadOutcome", profile.adLoadOutcome);
@@ -4159,6 +4184,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         o.put("adReward", profile.adReward);
         o.put("rankingServerUrl", profile.rankingServerUrl);
         o.put("rankingAppSignatureSet", !profile.rankingAppSignature.isEmpty());
+        o.put("apiProxyBase", profile.apiProxyBase);
         return o;
     }
 
@@ -4168,6 +4194,9 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         o.put("deploymentId", currentBundle != null ? currentBundle.deploymentId : "");
         o.put("sdkVersion", currentBundle != null ? currentBundle.sdkVersion : "");
         o.put("bundleLoaded", currentBundle != null);
+        o.put("bundleMtimeMs", currentBundle != null ? currentBundle.bundleMtimeMs : 0);
+        o.put("mountPath", "/" + server.mountPath() + "/");
+        o.put("apiProxyBase", profile.apiProxyBase);
         int calls = 0;
         for (String line : bridgeLog.snapshot()) {
             if (line.contains("\"dir\":\"in\"")) calls++;
@@ -4217,6 +4246,7 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
         o.put("appName", result[0].appName);
         o.put("deploymentId", result[0].deploymentId);
         o.put("sdkVersion", result[0].sdkVersion);
+        o.put("bundleMtimeMs", result[0].bundleMtimeMs);
         return o;
     }
 
@@ -4246,6 +4276,31 @@ public class MainActivity extends Activity implements BridgeRouter.Host, ShellSe
             telemetry.record("bundle_run", false);
             throw failure[0];
         }
+        JSONObject o = new JSONObject();
+        o.put("ok", true);
+        return o;
+    }
+
+    /** 콜드 상태 검증용: WebView 캐시·스토리지·쿠키를 비운다. */
+    private JSONObject controlClearWebData() throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) {
+                    webView.clearCache(true);
+                    webView.clearHistory();
+                    webView.clearFormData();
+                }
+                WebStorage.getInstance().deleteAllData();
+                CookieManager cm = CookieManager.getInstance();
+                cm.removeAllCookies(null);
+                cm.flush();
+            } finally {
+                latch.countDown();
+            }
+        });
+        if (!latch.await(10, TimeUnit.SECONDS)) throw new Exception("clear web data timeout");
+        bridgeLog.add("host", "clear-web-data", "");
         JSONObject o = new JSONObject();
         o.put("ok", true);
         return o;
